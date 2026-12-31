@@ -12,7 +12,7 @@ It's a small native Windows app, so there's no browser running in the background
 
 | Personalize TuneBar | Control playback | Stays out of the way |
 | --- | --- | --- |
-| ![TuneBar settings](./utgivelse/TuneBar-promo-innstillinger.png) | ![TuneBar mini player controls](./utgivelse/TuneBar-promo-minispiller.png) | ![TuneBar unobtrusive taskbar state](./utgivelse/TuneBar-promo-diskret.png) |
+| ![TuneBar settings](https://github.com/user-attachments/assets/15ba36b7-1875-470c-91ea-ab78aff84806) | ![TuneBar mini player controls](https://github.com/user-attachments/assets/be79d260-6296-43e0-9c53-54b3e4b3875b) | ![TuneBar unobtrusive taskbar state](https://github.com/user-attachments/assets/21e753a2-d04d-47b0-8d31-1118624cbb97) |
 
 ## Download
 

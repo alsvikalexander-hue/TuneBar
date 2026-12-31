@@ -12,7 +12,7 @@ Det er et lite Windows-program uten nettleser i bakgrunnen. Det er et hobbyprosj
 
 | Tilpass TuneBar | Styr avspillingen | Diskré når den ikke brukes |
 | --- | --- | --- |
-| ![TuneBar-innstillinger](./utgivelse/TuneBar-promo-innstillinger.png) | ![Kontroller i TuneBar-minispilleren](./utgivelse/TuneBar-promo-minispiller.png) | ![TuneBar diskret ved oppgavelinjen](./utgivelse/TuneBar-promo-diskret.png) |
+| ![TuneBar-innstillinger](https://github.com/user-attachments/assets/15ba36b7-1875-470c-91ea-ab78aff84806) | ![Kontroller i TuneBar-minispilleren](https://github.com/user-attachments/assets/be79d260-6296-43e0-9c53-54b3e4b3875b) | ![TuneBar diskret ved oppgavelinjen](https://github.com/user-attachments/assets/21e753a2-d04d-47b0-8d31-1118624cbb97) |
 
 ## Last ned
 
