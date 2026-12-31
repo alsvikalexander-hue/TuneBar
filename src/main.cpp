@@ -466,7 +466,7 @@ static void noRemote() { int k = rem.svc; rem = {}; rem.svc = k; }
 static QItem tidalItem(const wstring& t, const wstring& a) { QItem q; q.uri = L"tidal:" + t + L"\t" + a; q.name = t; q.artist = a; return q; }
 static wstring sContext; static int sState = 0; static double askedAt = 0; // Spotify: økt og kø (sState 1 = lest, 2 = feilet, 3 = mangler)
 struct SRow { int type; float y, h; const QItem* q; wstring head; }; static vector<SRow> srows; static double jumpAt = -9, queueAt = -9, songAt = -9, shufAt = 0; static bool shufWant = false;
-static int remVol = -1, unmute[2] = { 50, 50 }; static float volY0 = 0, volY1 = 1; static double volAsked = -9, volSet = -9; // egen musikk bruker cfg.volume
+static int remVol = -1; static float volY0 = 0, volY1 = 1; static double volAsked = -9, volSet = -9; // egen musikk bruker cfg.volume
 static float sNowY = 0; // type 0 overskrift, 1 spilt, 2 nå, 3 kommer
 static wstring pending; // fil som skal åpnes når mappen er lest
 static bool scanned = false; static u64 folderTime = 0;
@@ -482,7 +482,7 @@ static float mxp = -1, myp = -1; static bool mouseIn = false; static int drag = 
 static double driftT = 0, lastT = 0; static float marquee = 0; static int lastPx = -1; static HWND prevFg;
 static UINT tickMs = 0;
 
-enum { H_NONE, H_SHUF, H_PREV, H_PLAY, H_NEXT, H_REP, H_GEAR, H_SEEK, H_TITLE, H_TAB0, H_TAB1, H_SEARCH, H_SORT, H_SOURCE, H_ROW, H_SROW, H_VOL, H_VSLIDE, H_SCROLL, H_SET };
+enum { H_NONE, H_SHUF, H_PREV, H_PLAY, H_NEXT, H_REP, H_GEAR, H_SEEK, H_TITLE, H_TAB0, H_TAB1, H_SEARCH, H_SORT, H_SOURCE, H_ROW, H_SROW, H_VSLIDE, H_SCROLL, H_SET };
 struct Hit { int id; D2D1_RECT_F r; int arg; };
 static vector<Hit> hits; static Hit hotHit{ H_NONE, {}, 0 };
 
@@ -812,9 +812,9 @@ static void drawPanel(float y) {
     wstring title = rs ? (rem.title.empty() ? svcName() : rem.title) : cur >= 0 ? tracks[cur].title : !scanned ? L"Leser musikkmappen …" : tracks.empty() ? L"Ingen låter i mappen" : L"Strek";
     wstring sub = rs ? rem.artist : cur >= 0 ? tracks[cur].artist : tracks.empty() && scanned ? L"Velg mappe i tannhjulet" : L"Trykk på play";
     D2D1_RECT_F tr{ inset, y + 6, W - inset, y + 24 }, sr{ inset, y + 23, W - inset, y + 38 };
-    // volum på høykant til venstre; med lite coverbilde er det ikke plass til høyttaleren under
-    float vx = cfg.coverBg ? 17 : 10; volY0 = y + (cfg.coverBg ? 9 : 12); volY1 = y + (cfg.coverBg ? 39 : 56); int vol = rs ? remVol : cfg.volume;
-    bool vo = hit(H_VSLIDE, { vx - 10, y + 2, vx + (cfg.coverBg ? 12 : 8), volY1 + 4 }) || drag == 3;
+    // volum på høykant til venstre, i hele høyden ned til spolelinjen
+    float vx = cfg.coverBg ? 17 : 10; volY0 = y + 8; volY1 = y + PH - 14; int vol = rs ? remVol : cfg.volume;
+    bool vo = hit(H_VSLIDE, { vx - 10, y, vx + (cfg.coverBg ? 12 : 8), y + PH - 8 }) || drag == 3;
     bool over = hit(H_TITLE, { inset, y + 4, W - inset, y + 24 });
     { float vy = volY1 - (volY1 - volY0) * std::max(0, vol) / 100, k = vo ? 5 : 4;
       fill({ vx - 1.5f, volY0, vx + 1.5f, volY1 }, white(0.28f), 1.5f); fill({ vx - 1.5f, vy, vx + 1.5f, volY1 }, accent, 1.5f); fill({ vx - k, vy - k, vx + k, vy + k }, white(vol < 0 ? 0.4f : 1), k); }
@@ -841,7 +841,6 @@ static void drawPanel(float y) {
     button(H_PLAY, m, cy, 15, active() ? L"\uE769" : L"\uE768", fIcon, white(1));
     button(H_NEXT, m + 42, cy, 14, L"\uE893", fIcon, white(0.95f));
     button(H_REP, m + 84, cy, 14, rep == 2 ? L"\uE8ED" : L"\uE8EE", fIconS, rep ? accent : dim);
-    if (cfg.coverBg) button(H_VOL, vx, cy, 11, vol == 0 ? L"\uE74F" : vol > 0 && vol < 34 ? L"\uE993" : vol > 0 && vol < 67 ? L"\uE994" : L"\uE995", fIconS, dim);
     button(H_GEAR, W - 17, y + 17, 11, L"\uE713", fIconS, dopen ? accent : dim);
     if (cfg.spotify) button(H_SOURCE, W - 17, cy, 11, L"\uE8AB", fIconS, !rs ? dim : rem.svc ? D2D1_COLOR_F{ 0.2f, 1, 0.93f, 1 } : D2D1_COLOR_F{ 0.12f, 0.84f, 0.38f, 1 }); // egen musikk > Spotify > TIDAL
     hit(H_SEEK, seek);
@@ -1097,7 +1096,6 @@ static void click() {
     case H_SEARCH: SetForegroundWindow(hwnd); SetFocus(hwnd); break;
     case H_ROW: playTrack(h.arg); break;
     case H_VSLIDE: drag = 3; SetCapture(hwnd); dragMove(); break;
-    case H_VOL: { int v = rs ? remVol : cfg.volume; if (v > 0) { unmute[rs] = v; setVol(0); } else setVol(unmute[rs]); break; }
     case H_SROW: jumpSpotify(h.arg); break;
     case H_SCROLL: drag = 2; SetCapture(hwnd); dragMove(); break;
     case H_SET: setting(h.arg); break;
@@ -1217,6 +1215,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSEWHEEL: {
         POINT p{ GET_X_LPARAM(l), GET_Y_LPARAM(l) }; ScreenToClient(h, &p); float d = GET_WHEEL_DELTA_WPARAM(w) / 120.f;
         if (dopen && p.y / scale_ < LH) { if (tab == 0) { scrollTo = std::clamp(scrollTo - d * ROW * 3, 0.f, maxScroll()); dirty = true; } }
+        else if (hotHit.id == H_VSLIDE && (!rs || remVol >= 0)) setVol((rs ? remVol : cfg.volume) + (d > 0 ? 1 : -1)); // over slideren: ett hakk = 1 %
         else if (rs && rem.svc) sendRemote(R_VOLUME, d * 4);
         else if (rs) { if (remVol < 0) volAsked = -9; else { setVol(remVol + (int)std::lround(d * 4)); flash = L"Spotify-volum " + std::to_wstring(remVol) + L" %"; flashUntil = now() + 1.2; } }
         else { cfg.volume = std::clamp(cfg.volume + (int)std::lround(d * 4), 0, 100); applyVolume(); flash = L"Volum " + std::to_wstring(cfg.volume) + L" %"; flashUntil = now() + 1.2; dirty = true; }
