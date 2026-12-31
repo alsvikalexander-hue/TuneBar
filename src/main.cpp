@@ -1,4 +1,4 @@
-// Strek - en minimal musikkspiller som bor i en tynn strek over oppgavelinjen.
+// TuneBar - en minimal musikkspiller som bor i en tynn strek over oppgavelinjen.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -109,10 +109,14 @@ struct Config {
 } cfg;
 
 enum { WM_SCAN = WM_APP + 1, WM_COVER, WM_THUMB, WM_META, WM_ENDED, WM_WAKE, WM_REMOTE, WM_REMVOL, WM_QUEUE, WM_JUMPED };
-#ifdef STREK_TEST
-#define NAVN L"StrekTest"
+#ifdef TUNEBAR_TEST
+#define NAVN L"TuneBarTest"
+#define GAMMEL L"StrekTest"
+#define REG L"Software\\TuneBarTest\\" // tester skal ikke røre ekte autostart og filvalg
 #else
-#define NAVN L"StrekPlayer"
+#define NAVN L"TuneBarPlayer"
+#define GAMMEL L"StrekPlayer"
+#define REG L"Software\\"
 #endif
 static const wchar_t* kClass = NAVN L"Window";
 static const float W = 320, PH = 76, LH = 326, REST = 6, LINE = 3, ROW = 36, HEAD = 34, SEARCH = 32, SORT = 26, TOP = HEAD + SEARCH + SORT;
@@ -495,10 +499,10 @@ static void saveCfg() {
     char b[512];
     snprintf(b, sizeof b, "posisjon=%.1f\nvolum=%d\nshuffle=%d\ngjenta=%d\ncoverbakgrunn=%d\nbevegelse=%d\nalltidsynlig=%d\nmedietaster=%d\nplassering=%d\nsortering=%d\nsynkende=%d\nspotify=%d\n",
         cfg.pos, cfg.volume, cfg.shuffle, cfg.repeat, cfg.coverBg, cfg.drift, cfg.always, cfg.keys, cfg.align, cfg.sort, cfg.desc, cfg.spotify);
-    writeFile(dir + L"strek.ini", "mappe=" + utf8(cfg.folder) + "\nsiste=" + utf8(cfg.last) + "\n" + b);
+    writeFile(dir + L"tunebar.ini", "mappe=" + utf8(cfg.folder) + "\nsiste=" + utf8(cfg.last) + "\n" + b);
 }
 static void loadCfg() {
-    std::string s; readFile(dir + L"strek.ini", s);
+    std::string s; readFile(dir + L"tunebar.ini", s);
     if (s.compare(0, 3, "\xEF\xBB\xBF") == 0) s.erase(0, 3);
     size_t a = 0;
     while (a < s.size()) {
@@ -517,11 +521,29 @@ static void loadCfg() {
     }
     if (cfg.folder.empty()) { PWSTR p; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Music, 0, nullptr, &p))) { cfg.folder = p; CoTaskMemFree(p); } }
 }
-static const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-static bool autostart() { return RegGetValueW(HKEY_CURRENT_USER, kRun, L"Strek", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
+static const wchar_t* kRun = REG L"Microsoft\\Windows\\CurrentVersion\\Run";
+static bool autostart() { return RegGetValueW(HKEY_CURRENT_USER, kRun, L"TuneBar", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
 static void setAutostart(bool on) {
-    if (on) { wstring v = L"\"" + dir + L"Strek.exe\""; RegSetKeyValueW(HKEY_CURRENT_USER, kRun, L"Strek", REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2); }
-    else RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"Strek");
+    if (on) { wstring v = L"\"" + dir + L"TuneBar.exe\""; RegSetKeyValueW(HKEY_CURRENT_USER, kRun, L"TuneBar", REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2); }
+    else RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"TuneBar");
+}
+// Programmet het Strek før. Første start tar over innstillinger, autostart og filtyper derfra, og fjerner det gamle.
+static void takeOver() {
+    wstring oldIni = dir + L"strek.ini", ini = dir + L"tunebar.ini", oldExe = dir + L"Strek.exe", exe = dir + L"TuneBar.exe";
+    if (!PathFileExistsW(oldIni.c_str()) || PathFileExistsW(ini.c_str())) return;
+    if (HWND o = FindWindowW(GAMMEL L"Window", nullptr)) { // den gamle lagrer innstillingene når den lukkes
+        DWORD pid = 0; GetWindowThreadProcessId(o, &pid); HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        PostMessageW(o, WM_CLOSE, 0, 0); bool gone = h && WaitForSingleObject(h, 8000) == WAIT_OBJECT_0; if (h) CloseHandle(h);
+        if (!gone) { CopyFileW(oldIni.c_str(), ini.c_str(), TRUE); return; }
+    }
+    if (!MoveFileW(oldIni.c_str(), ini.c_str())) return;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRun, L"Strek", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS) { setAutostart(true); if (autostart()) RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"Strek"); }
+    static const wchar_t* kOpen = REG L"Classes\\Applications\\Strek.exe\\shell\\open\\command"; wchar_t b[2048]; DWORD n = sizeof b;
+    if (RegGetValueW(HKEY_CURRENT_USER, kOpen, nullptr, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS && StrStrIW(b, oldExe.c_str())) { // filer satt til å åpnes med Strek
+        wstring v = L"\"" + exe + L"\" \"%1\""; RegSetKeyValueW(HKEY_CURRENT_USER, kOpen, nullptr, REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2);
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    }
+    DeleteFileW(oldExe.c_str()); DeleteFileW((dir + L"Strek.gammel.exe").c_str());
 }
 static void setKeys(bool on) {
     for (int i = 1; i <= 3; i++) UnregisterHotKey(hwnd, i);
@@ -810,7 +832,7 @@ static void drawPanel(float y) {
         } else { fill(c, white(0.08f), 4); text(L"\uE8D6", fIcon, c, white(0.5f)); }
     }
     // tittel og artist, sentrert i hele spilleren
-    wstring title = rs ? (rem.title.empty() ? svcName() : rem.title) : cur >= 0 ? tracks[cur].title : !scanned ? L"Leser musikkmappen …" : tracks.empty() ? L"Ingen låter i mappen" : L"Strek";
+    wstring title = rs ? (rem.title.empty() ? svcName() : rem.title) : cur >= 0 ? tracks[cur].title : !scanned ? L"Leser musikkmappen …" : tracks.empty() ? L"Ingen låter i mappen" : L"TuneBar";
     wstring sub = rs ? rem.artist : cur >= 0 ? tracks[cur].artist : tracks.empty() && scanned ? L"Velg mappe i tannhjulet" : L"Trykk på play";
     D2D1_RECT_F tr{ inset, y + 6, W - inset, y + 24 }, sr{ inset, y + 23, W - inset, y + 38 };
     // volum på høykant til venstre, i hele høyden ned til spolelinjen
@@ -921,7 +943,7 @@ static void drawSettings() {
     struct R { const wchar_t* n; wstring v; bool on; } rows[] = {
         { L"Musikkmappe", cfg.folder, false }, { L"Bakgrunn", cfg.coverBg ? L"Cover" : L"Lite bilde", false }, { L"Rolig bevegelse i cover", b(cfg.drift), cfg.drift },
         { L"Plassering", al[cfg.align], false }, { L"Alltid synlig", b(cfg.always), cfg.always }, { L"Medietaster", b(cfg.keys), cfg.keys }, { L"Spotify og TIDAL", b(cfg.spotify), cfg.spotify },
-        { L"Start med Windows", b(autostart()), autostart() }, { L"Avslutt Strek", L"", false } };
+        { L"Start med Windows", b(autostart()), autostart() }, { L"Avslutt TuneBar", L"", false } };
     float y = HEAD; int i = 0;
     for (auto& r : rows) {
         D2D1_RECT_F q{ 6, y, W - 6, y + 31 }; if (hit(H_SET, q, i)) fill(q, white(0.09f), 6);
@@ -1279,15 +1301,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (o && !pending.empty()) SendMessageTimeoutW(o, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 5000, &res); else if (o) PostMessage(o, WM_WAKE, 0, 0);
         return 0;
     }
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); dir = exeDir(); loadCfg();
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); dir = exeDir(); takeOver(); loadCfg();
 
     BASS_SetConfig(BASS_CONFIG_DEV_DEFAULT, 1); BASS_SetConfig(BASS_CONFIG_BUFFER, 1000); BASS_SetConfig(BASS_CONFIG_UPDATEPERIOD, 100);
-    if (!BASS_Init(-1, 48000, 0, nullptr, nullptr) && !BASS_Init(0, 48000, 0, nullptr, nullptr)) { MessageBoxW(nullptr, L"Fikk ikke startet lyden.", L"Strek", MB_ICONERROR); return 1; }
+    if (!BASS_Init(-1, 48000, 0, nullptr, nullptr) && !BASS_Init(0, 48000, 0, nullptr, nullptr)) { MessageBoxW(nullptr, L"Fikk ikke startet lyden.", L"TuneBar", MB_ICONERROR); return 1; }
     BASS_Pause();
     for (auto p : { L"bassopus.dll", L"basswebm.dll", L"bassflac.dll" }) BASS_PluginLoad((const char*)(dir + p).c_str(), BASS_UNICODE);
 
     WNDCLASSEXW wc{ sizeof wc }; wc.lpfnWndProc = proc; wc.hInstance = inst; wc.lpszClassName = kClass; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassExW(&wc);
-    hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"Strek", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
+    hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"TuneBar", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
     initGfx(); layout(); pickAccent(); setKeys(cfg.keys);
     renabled = cfg.spotify; std::thread th(worker), rth(remoteWorker); HANDLE qth = CreateThread(nullptr, 0, queueWorker, nullptr, 0, nullptr); if (HANDLE vth = CreateThread(nullptr, 0, volumeWorker, nullptr, 0, nullptr)) CloseHandle(vth); rescan();
     lastT = now(); panelOpen = true; holdUntil = now() + 3; // vis kort ved oppstart, så man ser hvor den er

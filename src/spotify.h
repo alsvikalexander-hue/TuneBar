@@ -65,8 +65,8 @@ struct RemoteCmd { int id; double v; };
 static std::mutex rmx; static std::condition_variable rcv; static std::deque<RemoteCmd> rcmds; static bool rquit = false, renabled = true;
 static void sendRemote(int id, double v = 0) { { std::lock_guard<std::mutex> l(rmx); rcmds.push_back({ id, v }); } rcv.notify_one(); }
 
-#if defined(STREK_TEST) && !defined(STREK_EKTE_SPOTIFY)
-#ifdef STREK_EKTE_TIDAL
+#if defined(TUNEBAR_TEST) && !defined(TUNEBAR_EKTE_SPOTIFY)
+#ifdef TUNEBAR_EKTE_TIDAL
 static const wchar_t *kApps[2] = { L"spotifytest", L"tidal" }, *kExes[2][2] = { { L"spotlyd.exe", L"-" }, { L"TIDALPlayer.exe", L"TIDAL.exe" } };
 #else
 static const wchar_t *kApps[2] = { L"spotifytest", L"tidtest" }, *kExes[2][2] = { { L"spotlyd.exe", L"-" }, { L"-", L"-" } };
