@@ -7,7 +7,7 @@ Minimal musikkspiller for Windows. Start `app\Strek.exe`. I ro er den en tynn st
 - I listen: skriv for å søke, piltaster og Enter for å spille, Esc for å lukke.
 - Listen kan sorteres på navn, lagt til (endringsdato) og utgivelse. Trykk én gang til for å snu rekkefølgen.
 - Åpne en låt med Strek fra Utforsker, så spilles den med en gang.
-- Pilene nede til høyre bytter mellom egen musikk, Spotify og TIDAL (de som er åpne). Starter én, settes de andre på pause.
+- Pilene nede til høyre bytter mellom egen musikk, Spotify og TIDAL (de som er åpne). Den du bytter til, begynner å spille, og de andre settes på pause.
 - TIDAL: køen vises når «Play queue» er åpen i TIDAL-vinduet. Shuffle, gjenta og klikk i køen krever at TIDAL-vinduet finnes (ikke bare i systemstatusfeltet).
 - Når Spotify vises, åpner tannhjulet køen: spilt i denne økten (siden Strek ble startet), spilles nå, og neste låter. Trykk på en låt for å hoppe til den; resten av køen beholdes. Listen leses fra `spotify_cli.exe`, som følger med Spotify fra spotify.com, og små cover hentes fra Spotifys bildeserver.
 - Volum: slideren står på høykant til venstre. For Spotify endrer den volumet inne i Spotify, og den følger etter når du endrer det der. For TIDAL endrer den nivået i volummikseren i Windows. Musehjulet over slideren endrer 1 % om gangen. Dra helt ned for å dempe.

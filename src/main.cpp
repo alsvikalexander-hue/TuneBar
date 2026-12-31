@@ -538,6 +538,7 @@ static double position() { return rs ? std::min(rem.len, rem.pos + (rem.playing 
 static double duration() { return rs ? rem.len : length_; }
 static bool active() { return rs ? rem.playing : playing; }
 static void showCurrent();
+static double ownUntil = 0;
 static void setSource(bool spotify) {
     if (rs == spotify) return;
     rs = spotify; marquee = 0; drag = 0; cover = rs ? coverRemote : coverLocal; makeCoverBitmaps(); pickAccent(); dirty = true;
@@ -1085,8 +1086,9 @@ static void click() {
     case H_NEXT: uiStep(1); break;
     case H_SOURCE:
         if (rs && !rem.svc && rem.mask & 2) sendRemote(R_SOURCE, 1);
-        else if (rs) setSource(false);
-        else if (rem.present) { if (rem.svc && rem.mask & 1) sendRemote(R_SOURCE, 0); setSource(true); }
+        else if (rs) { // egen musikk; en tjeneste som akkurat er i ferd med å starte, skal ikke ta over igjen
+            bool was = rem.playing; setSource(false); ownUntil = now() + 2; if (!playing) toggle(); if (playing && !was) sendRemote(R_PAUSE);
+        } else if (rem.present) { ownUntil = 0; if (playing) setPlaying(false); sendRemote(R_SOURCE, rem.mask & 1 ? 0 : 1); setSource(true); }
         else { flash = L"Åpne Spotify eller TIDAL og spill noe først"; flashUntil = now() + 2.5; } break;
     case H_SORT: if (cfg.sort == h.arg) cfg.desc = !cfg.desc; else { cfg.sort = h.arg; cfg.desc = h.arg != 0; } resort(); scroll = scrollTo = 0; saveCfg(); break; // datoer: nyeste først
     case H_GEAR: setDrawer(!dopen); break;
@@ -1184,7 +1186,7 @@ static void onRemote(Remote* r) {
     if (!cfg.spotify) noRemote(); else if (news) askQueue(true);
     if (swap) { buildSpotify(); remVol = -1; volAsked = -9; if (dopen) showCurrent(); }
     if (!rem.present && (sState || !srows.empty())) { if (sCur.played) sPlayed.push_back(sCur); sCur = {}; sNext.clear(); sState = 0; buildSpotify(); }
-    if (rem.playing && (!was || swap)) { if (playing) setPlaying(false); setSource(true); } // Spotify startet: vis den
+    if (rem.playing && (!was || swap) && !(playing && now() < ownUntil)) { if (playing) setPlaying(false); setSource(true); } // Spotify startet: vis den
     else if (!rem.present) setSource(false);
     if (rs && nc) { cover = coverRemote; makeCoverBitmaps(); pickAccent(); }
     if (rs) dirty = true; setTick();

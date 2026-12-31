@@ -139,14 +139,20 @@ static void remoteWorker() {
         pl[0] = np[0]; pl[1] = np[1]; first = false;
         for (auto& c : cmds) if (c.id == R_SOURCE) pick = c.v != 0;
         if (!two[pick]) pick = two[1 - pick] ? 1 - pick : pick;
-        ss = two[pick]; if (two[1 - pick]) two[1 - pick]->Release();
+        ss = two[pick];
         for (size_t i = 0; i < cmds.size(); i++) {
             auto& c = cmds[i];
             if (c.id == R_SETVOL && i + 1 < cmds.size() && cmds[i + 1].id == R_SETVOL) continue; // bare siste stilling teller når slideren dras
             if (c.id == R_MIXFULL) { remoteVolume(0, R_SETVOL, 100, true); continue; }
             if (c.id == R_VOLUME || c.id == R_SETVOL || c.id == R_GETVOL) { remoteVolume(pick, c.id, c.v); continue; }
-            if (!ss || c.id == R_SOURCE) continue;
+            if (!ss) continue;
             Op* op = nullptr; boolean ok; HRESULT hr = E_FAIL;
+            if (c.id == R_SOURCE) { // brukeren byttet kilde: stopp den andre og spill den valgte
+                if (pick != (c.v != 0)) continue; // appen ble lukket, eller et nyere bytte gjelder
+                if (np[1 - pick] && two[1 - pick] && SUCCEEDED(two[1 - pick]->Pause(&op))) await_(op, &ok);
+                op = nullptr; if (!np[pick] && SUCCEEDED(ss->Play(&op))) await_(op, &ok);
+                quick = 4; continue;
+            }
             switch (c.id) {
             case R_TOGGLE: hr = ss->Toggle(&op); break;
             case R_PLAY: hr = ss->Play(&op); break;
@@ -160,6 +166,7 @@ static void remoteWorker() {
             if (SUCCEEDED(hr)) await_(op, &ok);
             quick = 4; // hent ny status raskt etter en kommando
         }
+        if (two[1 - pick]) two[1 - pick]->Release();
         auto* r = new Remote; r->svc = pick; r->mask = (two[0] ? 1 : 0) | (two[1] ? 2 : 0);
         if (ss) {
             Info* in = nullptr; Timeline* tl = nullptr; Async<Props*>* pop = nullptr; Props* pr = nullptr;
