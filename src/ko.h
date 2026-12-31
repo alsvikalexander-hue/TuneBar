@@ -4,12 +4,12 @@
 #include <urlmon.h>
 #include <atomic>
 
-struct QItem { wstring uri, uid, name, artist, provider; bool played = false; int raw = -1; };
+struct QItem { wstring uri, uid, name, artist, provider; bool played = false; int raw = -1; wstring img; }; // img = hvor TIDAL-coveret finnes
 struct QueueMsg { bool ok = false, missing = false; QItem cur; vector<QItem> next; wstring context; int svc = 0, shuffle = -1, repeat = -1; };
-struct ListMsg { int svc = 0; bool ok = false; vector<QItem> rows; }; // spillelistene til Spotify eller TIDAL
+struct ListMsg { int svc = 0; bool ok = false; vector<QItem> rows; wstring of; int from = 0; }; // spillelistene til Spotify eller TIDAL, eller sangene i en av dem (of = adressen, from = antall sanger før disse)
 #include "tidal.h"
 static std::atomic<int> qsvc{ 0 }; static std::deque<TidalCmd> tcmds;
-static std::mutex qmx; static std::condition_variable qcv; static bool qquit = false, plask = false; static int qask = 0; static vector<wstring> qneed;
+static std::mutex qmx; static std::condition_variable qcv; static bool plask = false; static int qask = 0; static vector<wstring> qneed;
 static void askQueue(bool twice) { { std::lock_guard<std::mutex> l(qmx); qask = std::max(qask, twice ? 2 : 1); } qcv.notify_one(); }
 
 static void tidalCmd(TidalCmd c) { { std::lock_guard<std::mutex> l(qmx); tcmds.push_back(std::move(c)); } qcv.notify_one(); }
@@ -111,6 +111,93 @@ static DWORD WINAPI jumpThread(void* p) { auto* q = (QItem*)p; bool ok = jumpTo(
 
 static DWORD WINAPI listThread(void* p) { auto* q = (QItem*)p; std::string s; bool ok = safeUri(q->uri) && runCli(L"play " + q->uri, s); PostMessage(hwnd, WM_JUMPED, ok, 1); delete q; return 0; }
 
+// ---- Sangene i en spilleliste
+struct SongJob { QItem list, song; bool first = false; };
+static void postSongs(int svc, const wstring& of, vector<QItem> rows, bool ok, int from = 0) { auto* p = new ListMsg; p->svc = svc; p->of = of; p->ok = ok; p->from = from; p->rows = std::move(rows); if (!PostMessage(hwnd, WM_LISTS, 0, (LPARAM)p)) delete p; }
+static bool fetch(const wstring& url, std::string& out) {
+    IStream* st = nullptr; if (FAILED(URLOpenBlockingStreamW(nullptr, url.c_str(), &st, 0, nullptr)) || !st) return false;
+    char b[8192]; ULONG n = 0; while (SUCCEEDED(st->Read(b, sizeof b, &n)) && n && out.size() < 4u << 20) out.append(b, n);
+    st->Release(); return !out.empty();
+}
+static const wchar_t* const kEmbed = L"https://embed.tidal.com/"; static const wchar_t* const kTidalImg = L"https://resources.tidal.com/images/";
+static wstring embedPath(const wstring& href) { // adressen til en spilleliste, miks eller låt i TIDAL -> samme på TIDALs åpne innbyggingsside
+    for (auto& [a, b] : { std::pair<const wchar_t*, const wchar_t*>{ L"/playlist/", L"playlists/" }, { L"/mix/", L"mix/" }, { L"/track/", L"tracks/" } }) {
+        size_t i = href.find(a); if (i == wstring::npos) continue; wstring id;
+        for (i += wcslen(a); i < href.size() && href[i] < 128 && (iswalnum(href[i]) || href[i] == L'-'); i++) id += href[i];
+        return id.empty() ? L"" : b + id;
+    }
+    return L"";
+}
+static wstring plain(const std::string& h) { // tekst fra HTML
+    std::string o; bool tag = false;
+    for (size_t i = 0; i < h.size(); i++) {
+        if (h[i] == '<') tag = true; else if (h[i] == '>' && tag) tag = false; else if (tag) continue;
+        else if (h[i] == '&') {
+            size_t e = h.find(';', i); if (e == std::string::npos || e - i > 8) { o += '&'; continue; } std::string n = h.substr(i + 1, e - i - 1); i = e;
+            if (n == "amp") o += '&'; else if (n == "lt") o += '<'; else if (n == "gt") o += '>'; else if (n == "quot") o += '"'; else if (n == "apos") o += '\'';
+            else if (n[0] == '#') { unsigned c = n[1] == 'x' ? strtoul(n.c_str() + 2, nullptr, 16) : strtoul(n.c_str() + 1, nullptr, 10); wchar_t w[3] = {}; if (c > 0xFFFF) { w[0] = (wchar_t)(0xD7C0 + (c >> 10)); w[1] = (wchar_t)(0xDC00 + (c & 1023)); } else w[0] = (wchar_t)c; o += utf8(w); }
+        } else o += h[i] == '\n' || h[i] == '\r' || h[i] == '\t' ? ' ' : h[i];
+    }
+    size_t a = o.find_first_not_of(' '), b = o.find_last_not_of(' '); return a == std::string::npos ? L"" : wide(o.data() + a, (int)(b - a + 1));
+}
+static vector<QItem> embedSongs(const std::string& h) { // de første 50 sangene, med artist og cover
+    std::unordered_map<std::string, std::pair<wstring, wstring>> info; vector<QItem> v;
+    size_t a = h.find("tidalMediaSessionMetadata={"); if (a != std::string::npos) {
+        wstring art, img; walkJson(h.substr(a + 26, h.find('\n', a) - a - 26), [&](auto& in, auto& k, auto& s) {
+            if (in == "artwork") { if (k == "src" && (img.empty() || s.find(L"/160x160.") != wstring::npos)) img = s; }
+            else if (k == "artist") art = s; else if (k == "}" && !in.empty() && isdigit((unsigned char)in[0])) { info[in] = { art, img }; art.clear(); img.clear(); }
+        });
+    }
+    auto slot = [](const std::string& x, const char* n) { size_t i = x.find(std::string("slot=\"") + n + "\""); if (i == std::string::npos) return wstring(); i = x.find('>', i) + 1; return plain(x.substr(i, x.find("</span>", i) - i)); };
+    for (size_t i = h.find("<list-item "); i != std::string::npos;) {
+        size_t e = h.find("<list-item ", i + 5); std::string x = h.substr(i, (e == std::string::npos ? h.find("</list-item>", i) : e) - i); i = e;
+        size_t p = x.find("product-id=\""); if (p == std::string::npos) continue; std::string id = x.substr(p + 12, x.find('"', p + 12) - p - 12);
+        QItem q; q.name = slot(x, "title"); q.artist = slot(x, "artist"); if (auto it = info.find(id); it != info.end()) { if (!it->second.first.empty()) q.artist = it->second.first; q.img = it->second.second; }
+        q.raw = (int)v.size() + 1; v.push_back(q);
+    }
+    return v;
+}
+static DWORD WINAPI songsThread(void* p) { // leser sangene i en spilleliste, uten å røre det som spilles
+    auto* q = (QItem*)p; CoInitializeEx(nullptr, COINIT_MULTITHREADED); std::string s; vector<QItem> v; bool ok = false; wstring e = embedPath(q->uri);
+    if (!e.empty()) { ok = fetch(kEmbed + e, s); if (ok) v = embedSongs(s); ok = !v.empty(); }
+    else if (safeUri(q->uri) && runCli(L"playlist get " + q->uri, s)) {
+        ok = true; QItem t; walkJson(s, [&](auto& in, auto& k, auto& x) {
+            if (in == "artists") { t.artist += (t.artist.empty() ? L"" : L", ") + x; return; }
+            if (in != "tracks") return;
+            if (k == "uri") t.uri = x; else if (k == "name") t.name = x; else if (k == "}") { if (isSong(t.uri) && !t.name.empty()) { t.raw = (int)v.size() + 1; v.push_back(t); } t = {}; }
+        });
+    }
+    postSongs(e.empty() ? 0 : 1, q->uri, std::move(v), ok); CoUninitialize(); delete q; return 0;
+}
+// Spotify kan ikke bli bedt om "denne sangen i denne listen". Derfor startes listen først, og så hoppes det til sangen.
+static DWORD WINAPI songThread(void* p) {
+    auto* j = (SongJob*)p; std::string s; wstring ctx; bool ok = safeUri(j->list.uri) && safeUri(j->song.uri);
+    if (ok && !j->first && runCli(L"now-playing", s)) walkJson(s, [&](auto&, auto& k, auto& v) { if (k == "context_description") ctx = v; });
+    if (ok && (j->first || ctx != j->list.name)) { s.clear(); ok = runCli(L"play " + j->list.uri, s); if (ok && !j->first) Sleep(300); }
+    if (ok && !j->first) { QItem q; q.uri = j->song.uri; ok = jumpTo(q); }
+    PostMessage(hwnd, WM_JUMPED, ok, 1); delete j; return 0;
+}
+
+// ---- Cover fra TIDALs åpne innbyggingsside: (nøkkel, adressen til bildet eller til siden det står på)
+static std::mutex imx; static std::condition_variable icv; static vector<std::pair<wstring, wstring>> ineed;
+static DWORD WINAPI imageWorker(void*) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); std::unordered_map<wstring, Image> done;
+    for (;;) {
+        vector<std::pair<wstring, wstring>> need; { std::unique_lock<std::mutex> l(imx); icv.wait(l, [] { return !ineed.empty(); }); need.swap(ineed); }
+        for (auto& [k, src] : need) {
+            { std::lock_guard<std::mutex> l(imx); if (!ineed.empty()) break; } // brukeren har bladd videre
+            auto it = done.find(src);
+            if (it == done.end()) {
+                wstring url = src; std::string h; const std::string mark = "<img class=\"cover-art\" src=\""; Image im; IStream* st = nullptr;
+                if (url.compare(0, 8, L"https://")) { size_t a = fetch(kEmbed + url, h) ? h.find(mark) : std::string::npos; url.clear(); if (a != std::string::npos) { a += mark.size(); std::string u = h.substr(a, h.find('"', a) - a); url = wide(u.data(), (int)u.size()); size_t z = url.rfind(L"/80x80."); if (z != wstring::npos) url.replace(z, 7, L"/160x160."); } }
+                if (!url.compare(0, wcslen(kTidalImg), kTidalImg) && SUCCEEDED(URLOpenBlockingStreamW(nullptr, url.c_str(), &st, 0, nullptr)) && st) im = square(decodeImage(st), TH);
+                release(st); if (done.size() > 400) done.clear(); it = done.insert_or_assign(src, std::move(im)).first;
+            }
+            auto* t = new ThumbMsg{ hashKey(k, 1), it->second }; if (!PostMessage(hwnd, WM_THUMB, 0, (LPARAM)t)) delete t;
+        }
+    }
+}
+
 // Spotifys eget volum (samme som slideren inne i Spotify). Hvert kall tar ca. 0,2 s, så bare den siste stillingen sendes.
 // Spotify har en egen kurve: 50 % på slideren der gir ca. 25 % lyd (målt). TuneBar regner om, så 50 % her gir 50 % lyd, likt for alle kildene.
 static std::mutex vmx; static std::condition_variable vcv; static int vWant = -1; static bool vRead = false;
@@ -150,6 +237,11 @@ static DWORD WINAPI queueWorker(void*) {
         if (qsvc == 1) {
             again = ask == 2 ? now() + 1.5 : due ? 0 : again; if (tc.empty() && (ask || due)) tc.push_back({});
             for (auto& c : tc) {
+                if (c.id == T_SONG || c.id == T_MORE) {
+                    vector<QItem> more; bool did = tidalSongs(c, more);
+                    if (c.id == T_MORE) { postSongs(1, c.name, std::move(more), did, c.n); continue; }
+                    PostMessage(hwnd, WM_JUMPED, did, 0); c = {}; if (did) Sleep(300);
+                }
                 TidalState s = tidalRun(c); if (c.id == T_PLAY || c.id == T_LIST || (c.id != T_READ && c.id != T_LISTS && !s.pressed)) PostMessage(hwnd, WM_JUMPED, s.pressed, c.id == T_LIST);
                 if (c.id == T_LISTS) { auto* p = new ListMsg; p->svc = 1; p->ok = !s.lists.empty(); p->rows = std::move(s.lists); if (!PostMessage(hwnd, WM_LISTS, 0, (LPARAM)p)) delete p; }
                 auto* m = new QueueMsg; m->svc = 1; m->ok = true; m->shuffle = s.shuffle; m->repeat = s.repeat; m->next = std::move(s.rows); if (!PostMessage(hwnd, WM_QUEUE, 0, (LPARAM)m)) delete m;
