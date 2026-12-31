@@ -8,6 +8,12 @@ Den spiller de fleste formater, bruker coveret som bakgrunn og en vanlig mappe s
 
 Det er et lite Windows-program uten nettleser i bakgrunnen. Det er et hobbyprosjekt, så ikke alt er like polert. TIDAL-delen er mest sårbar, fordi den leser køen og spillelistene rett fra TIDAL-vinduet. Hvis noe ikke virker, opprett en sak (issue) og fortell hva som skjedde.
 
+## Skjermbilder
+
+| Tilpass TuneBar | Styr avspillingen | Diskré når den ikke brukes |
+| --- | --- | --- |
+| <img src="utgivelse/TuneBar-promo-innstillinger.png" alt="TuneBar-innstillinger" width="300"> | <img src="utgivelse/TuneBar-promo-minispiller.png" alt="Kontroller i TuneBar-minispilleren" width="300"> | <img src="utgivelse/TuneBar-promo-diskret.png" alt="TuneBar diskret ved oppgavelinjen" width="300"> |
+
 ## Last ned
 
 1. Hent zip-filen fra [siste utgivelse](https://github.com/alsvikalexander-hue/TuneBar/releases/latest).

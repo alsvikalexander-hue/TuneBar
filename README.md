@@ -8,6 +8,12 @@ It plays most formats, uses the cover art as the background, and treats a normal
 
 It's a small native Windows app, so there's no browser running in the background. It's a hobby project, so expect a rough edge here and there. The TIDAL part is the most fragile, since it reads the queue and playlists straight from the TIDAL window. If something breaks, open an issue and tell me what happened.
 
+## Screenshots
+
+| Personalize TuneBar | Control playback | Stays out of the way |
+| --- | --- | --- |
+| <img src="utgivelse/TuneBar-promo-innstillinger.png" alt="TuneBar settings" width="300"> | <img src="utgivelse/TuneBar-promo-minispiller.png" alt="TuneBar mini player controls" width="300"> | <img src="utgivelse/TuneBar-promo-diskret.png" alt="TuneBar unobtrusive taskbar state" width="300"> |
+
 ## Download
 
 1. Get the zip from [the latest release](https://github.com/alsvikalexander-hue/TuneBar/releases/latest).
