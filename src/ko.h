@@ -12,7 +12,7 @@ static std::atomic<int> qsvc{ 0 }; static std::deque<TidalCmd> tcmds;
 static std::mutex qmx; static std::condition_variable qcv; static bool plask = false; static int qask = 0; static vector<wstring> qneed;
 static void askQueue(bool twice) { { std::lock_guard<std::mutex> l(qmx); qask = std::max(qask, twice ? 2 : 1); } qcv.notify_one(); }
 
-static void tidalCmd(TidalCmd c) { { std::lock_guard<std::mutex> l(qmx); tcmds.push_back(std::move(c)); } qcv.notify_one(); }
+static void tidalCmd(TidalCmd c) { { std::lock_guard<std::mutex> l(qmx); if (c.id == T_SONG || c.id == T_LIST) { hurry = true; std::erase_if(tcmds, [](const TidalCmd& x) { return x.id == T_OPEN; }); tcmds.push_front(std::move(c)); } else tcmds.push_back(std::move(c)); } qcv.notify_one(); }
 
 static void askSpotifyLists() { { std::lock_guard<std::mutex> l(qmx); plask = true; } qcv.notify_one(); }
 
@@ -224,7 +224,7 @@ static DWORD WINAPI volumeWorker(void*) {
 
 static DWORD WINAPI queueWorker(void*) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    std::unordered_map<wstring, wstring> urls; wstring context; double again = 0;
+    std::unordered_map<wstring, wstring> urls; wstring context; double again = 0; Ghost::repair();
     for (;;) {
         int ask; bool pl; vector<wstring> need; std::deque<TidalCmd> tc;
         {
@@ -237,9 +237,11 @@ static DWORD WINAPI queueWorker(void*) {
         if (qsvc == 1) {
             again = ask == 2 ? now() + 1.5 : due ? 0 : again; if (tc.empty() && (ask || due)) tc.push_back({});
             for (auto& c : tc) {
-                if (c.id == T_SONG || c.id == T_MORE) {
-                    vector<QItem> more; bool did = tidalSongs(c, more);
-                    if (c.id == T_MORE) { postSongs(1, c.name, std::move(more), did, c.n); continue; }
+                if (hurry && (c.id == T_READ || c.id == T_LISTS || c.id == T_OPEN)) continue; // en sang venter
+                if (c.id == T_SONG || c.id == T_LIST) hurry = false;
+                if (c.id == T_SONG || c.id == T_MORE || c.id == T_OPEN) {
+                    vector<QItem> more; bool did = tidalSongs(c, more); if (c.id == T_OPEN) continue;
+                    if (c.id == T_MORE) { postSongs(1, c.name, std::move(more), !hurry, c.n); continue; }
                     PostMessage(hwnd, WM_JUMPED, did, 0); c = {}; if (did) Sleep(300);
                 }
                 TidalState s = tidalRun(c); if (c.id == T_PLAY || c.id == T_LIST || (c.id != T_READ && c.id != T_LISTS && !s.pressed)) PostMessage(hwnd, WM_JUMPED, s.pressed, c.id == T_LIST);

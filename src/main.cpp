@@ -491,7 +491,7 @@ static float scroll = 0, scrollTo = 0; static int sel = -1; static wstring query
 static bool dirty = true, panelDirty = false, hiddenFs = false, dialog = false;
 static double leftAt = 0, holdUntil = 0, flashUntil = 0; static wstring flash;
 static float mxp = -1, myp = -1; static bool mouseIn = false; static int drag = 0; static double seekTo = 0;
-static double driftT = 0, lastT = 0; static float marquee = 0; static int lastPx = -1; static HWND prevFg;
+static double driftT = 0, lastT = 0; static float marquee = 0; static int lastPx = -1; static HWND prevFg; static bool lostFocus = false; // fokus forsvant mens TuneBar trykket i TIDAL
 static UINT tickMs = 0;
 
 enum { H_NONE, H_SHUF, H_PREV, H_PLAY, H_NEXT, H_REP, H_GEAR, H_SEEK, H_TITLE, H_TAB, H_ADD, H_DEL, H_SEARCH, H_SORT, H_SOURCE, H_ROW, H_SROW, H_VSLIDE, H_SCROLL, H_SET, H_BACK, H_PLAYALL };
@@ -708,7 +708,7 @@ static void buildSpotify() {
 }
 static void closeList(bool stay = true) { if (plOpen.uri.empty()) return; plOpen = {}; plRows.clear(); plBusy = plEnd = false; buildSpotify(); if (stay) scroll = scrollTo = std::clamp(plScroll, 0.f, maxScroll()); dirty = true; }
 template <class T> static void spawn(DWORD(WINAPI* f)(void*), T* p) { HANDLE t = CreateThread(nullptr, 0, f, p, 0, nullptr); if (t) CloseHandle(t); else delete p; }
-static void openList(const QItem& q) { QItem c = q; plScroll = scrollTo; plOpen = c; plRows.clear(); plState = 0; plBusy = plEnd = false; scroll = scrollTo = 0; buildSpotify(); dirty = true; spawn(songsThread, new QItem(c)); }
+static void openList(const QItem& q) { QItem c = q; plScroll = scrollTo; plOpen = c; plRows.clear(); plState = 0; plBusy = plEnd = false; scroll = scrollTo = 0; buildSpotify(); dirty = true; spawn(songsThread, new QItem(c)); if (rem.svc) { TidalCmd o; o.id = T_OPEN; o.name = c.uri; tidalCmd(o); } } // TIDAL gjør siden klar, så en sang starter raskere
 static void moreSongs() { // TIDALs åpne side gir bare de 50 første; resten leses fra vinduet når brukeren blar ned
     if (!inList() || !rem.svc || plState != 1 || plBusy || plEnd || plRows.size() < 50 || scrollTo < maxScroll() - ROW * 20) return;
     plBusy = true; buildSpotify(); dirty = true; TidalCmd c; c.id = T_MORE; c.name = plOpen.uri; c.n = (int)plRows.size(); tidalCmd(c);
@@ -1111,6 +1111,7 @@ static void tick() {
         if (f != hiddenFs) { hiddenFs = f; ShowWindow(hwnd, f ? SW_HIDE : SW_SHOWNOACTIVATE); if (!f) SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
     }
     moreSongs();
+    if (lostFocus && !quiet) { lostFocus = false; if (dopen && !dialog && GetForegroundWindow() != hwnd) { dopen = false; prevFg = nullptr; leftAt = t; dirty = true; } }
     if (rs && dopen && curTab() == TAB_LIST && !inList() && t - listAt > (lState[rem.svc] == 1 ? 60 : 5)) askLists();
     if (rs && dopen && curTab() == TAB_QUEUE && t - askedAt > 4) { askedAt = t; askQueue(false); } // fanger opp endringer i køen
     // følger med når volumet endres i appen selv, men bare mens spilleren er synlig
@@ -1374,7 +1375,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (!ownList()) return 0; // søket gjelder listen med egen musikk
         else if (w >= 32 && w != 127) query += (wchar_t)w; else return 0;
         sel = query.empty() ? -1 : 0; scroll = scrollTo = 0; filter(); if (query.empty()) showCurrent(); return 0;
-    case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && dopen && !dialog) { dopen = false; prevFg = nullptr; leftAt = now(); dirty = true; } return 0;
+    case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE) lostFocus = false; else if (dopen && quiet) lostFocus = true; else if (dopen && !dialog) { dopen = false; prevFg = nullptr; leftAt = now(); dirty = true; } return 0;
     case WM_HOTKEY: if (w == 1) uiToggle(); else uiStep(w == 2 ? 1 : -1); return 0;
     case WM_TIMER:
         if (w == 2) { KillTimer(h, 2); if (cursorInside()) { panelOpen = true; leftAt = now(); dirty = true; } }
@@ -1405,7 +1406,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!m->of.empty()) { // sangene i en åpnet spilleliste
             if (m->of == plOpen.uri && m->from == (int)plRows.size()) {
                 if (m->svc) for (auto& q : m->rows) { QItem t = tidalItem(q.name, q.artist); t.raw = q.raw; t.img = q.img.compare(0, 8, L"https://") || q.img.find(L"/track/") == wstring::npos ? q.img : embedPath(q.img); q = t; }
-                if (m->from) { plBusy = false; plEnd = m->rows.empty(); } else plState = m->ok ? 1 : 2;
+                if (m->from) { plBusy = false; plEnd = m->rows.empty() && m->ok; } else plState = m->ok ? 1 : 2;
                 plRows.insert(plRows.end(), m->rows.begin(), m->rows.end()); buildSpotify(); scrollTo = std::clamp(scrollTo, 0.f, maxScroll()); scroll = std::clamp(scroll, 0.f, maxScroll()); dirty = true;
             }
             delete m; return 0;
