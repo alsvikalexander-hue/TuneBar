@@ -2,7 +2,23 @@
 
 *[English](README.md)*
 
-Minimal musikkspiller for Windows. Start `app\TuneBar.exe`. I ro er den en tynn strek over oppgavelinjen; hold musen over for å åpne den.
+Jeg hadde en mappe full av WebM-sanger og ville ha noe lite å spille dem med. TuneBar ligger som en tynn strek over oppgavelinjen, og knappene kommer fram når du holder musen over den.
+
+Den spiller de fleste formater, bruker coveret som bakgrunn og en vanlig mappe som spilleliste. Den kan også styre Spotify og TIDAL, og du bytter mellom dem med ett klikk.
+
+Det er et lite Windows-program uten nettleser i bakgrunnen. Det er et hobbyprosjekt, så ikke alt er like polert. TIDAL-delen er mest sårbar, fordi den leser køen og spillelistene rett fra TIDAL-vinduet. Hvis noe ikke virker, opprett en sak (issue) og fortell hva som skjedde.
+
+## Last ned
+
+1. Hent zip-filen fra [siste utgivelse](https://github.com/alsvikalexander-hue/TuneBar/releases/latest).
+2. Pakk ut hele mappen et sted du kan lagre filer, for eksempel i Dokumenter. Ikke i Program Files, fordi innstillingene lagres ved siden av programmet.
+3. Start `TuneBar.exe`. Du trenger ikke å installere noe.
+
+Windows kan advare om ukjent utgiver første gang, fordi programmet ikke er signert. Velg «Mer info» og så «Kjør likevel». Krever 64-biters Windows; testet på Windows 11.
+
+TuneBar er gratis for ikke-kommersiell bruk og spiller lyd med BASS fra [un4seen.com](https://www.un4seen.com). Den er ikke laget, godkjent eller støttet av Spotify eller TIDAL.
+
+## Slik virker den
 
 - Klikk nederst i spilleren for å spole, og bruk musehjulet for volum.
 - Tannhjulet åpner spilleliste, søk og innstillinger. Der ligger også «Avslutt TuneBar».
@@ -19,7 +35,7 @@ Minimal musikkspiller for Windows. Start `app\TuneBar.exe`. I ro er den en tynn 
 - Formater: WebM, MKA, MP3, FLAC, OGG, Opus, M4A/AAC, WAV, AIFF og WMA.
 - Språk (Innstillinger → Språk): engelsk er standard, og det finnes 11 andre, blant dem norsk. Alle tekstene ligger i `src/lang.h`.
 
-Alt lagres i `app`: `tunebar.ini` (innstillinger), `bibliotek.tsv` (titler og artister) og `cover.cache` (små cover). De to siste kan slettes og lages på nytt.
+Alt lagres ved siden av `TuneBar.exe`: `tunebar.ini` (innstillinger), `bibliotek.tsv` (titler og artister) og `cover.cache` (små cover). De to siste kan slettes og lages på nytt.
 
 ## Bygge selv
 

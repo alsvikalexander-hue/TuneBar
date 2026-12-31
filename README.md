@@ -2,7 +2,23 @@
 
 *[Norsk](README.no.md)*
 
-A minimal music player for Windows. Start `app\TuneBar.exe`. At rest it is a thin line above the taskbar; hover over it to open it.
+I had a folder full of WebM songs and wanted something small to play them with. TuneBar sits as a thin line above the taskbar, and the controls slide out when you hover over it.
+
+It plays most formats, uses the cover art as the background, and treats a normal folder as your playlist. It can control Spotify and TIDAL too, and you switch between them with one click.
+
+It's a small native Windows app, so there's no browser running in the background. It's a hobby project, so expect a rough edge here and there. The TIDAL part is the most fragile, since it reads the queue and playlists straight from the TIDAL window. If something breaks, open an issue and tell me what happened.
+
+## Download
+
+1. Get the zip from [the latest release](https://github.com/alsvikalexander-hue/TuneBar/releases/latest).
+2. Extract the whole folder somewhere you can write to, for example Documents. Not Program Files, because settings are saved next to the program.
+3. Start `TuneBar.exe`. No installation needed.
+
+Windows may warn about an unknown publisher the first time, because the program is not signed. Choose "More info" and then "Run anyway". Needs 64-bit Windows; tested on Windows 11.
+
+TuneBar is free for non-commercial use and plays audio with BASS from [un4seen.com](https://www.un4seen.com). It is not made, endorsed or supported by Spotify or TIDAL.
+
+## How it works
 
 - Click along the bottom edge of the player to seek, and use the mouse wheel for volume.
 - The gear opens the playlist, search and settings. "Quit TuneBar" is there too.
@@ -19,7 +35,7 @@ A minimal music player for Windows. Start `app\TuneBar.exe`. At rest it is a thi
 - Formats: WebM, MKA, MP3, FLAC, OGG, Opus, M4A/AAC, WAV, AIFF and WMA.
 - Languages (Settings → Language): English, Norwegian, Swedish, Danish, Finnish, German, Dutch, French, Spanish, Portuguese, Italian and Polish. All texts are in `src/lang.h`.
 
-Everything is stored in `app`: `tunebar.ini` (settings), `bibliotek.tsv` (titles and artists) and `cover.cache` (small covers). The last two can be deleted and will be rebuilt.
+Everything is stored next to `TuneBar.exe`: `tunebar.ini` (settings), `bibliotek.tsv` (titles and artists) and `cover.cache` (small covers). The last two can be deleted and will be rebuilt.
 
 ## Building
 
