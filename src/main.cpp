@@ -108,6 +108,7 @@ struct Config {
     bool spotify = true;
 } cfg;
 
+#include "lang.h"
 enum { WM_SCAN = WM_APP + 1, WM_COVER, WM_THUMB, WM_META, WM_ENDED, WM_WAKE, WM_REMOTE, WM_REMVOL, WM_QUEUE, WM_JUMPED };
 #ifdef TUNEBAR_TEST
 #define NAVN L"TuneBarTest"
@@ -499,7 +500,7 @@ static void saveCfg() {
     char b[512];
     snprintf(b, sizeof b, "posisjon=%.1f\nvolum=%d\nshuffle=%d\ngjenta=%d\ncoverbakgrunn=%d\nbevegelse=%d\nalltidsynlig=%d\nmedietaster=%d\nplassering=%d\nsortering=%d\nsynkende=%d\nspotify=%d\n",
         cfg.pos, cfg.volume, cfg.shuffle, cfg.repeat, cfg.coverBg, cfg.drift, cfg.always, cfg.keys, cfg.align, cfg.sort, cfg.desc, cfg.spotify);
-    writeFile(dir + L"tunebar.ini", "mappe=" + utf8(cfg.folder) + "\nsiste=" + utf8(cfg.last) + "\n" + b);
+    writeFile(dir + L"tunebar.ini", "sprak=" + utf8(kLang[lang_].code) + "\nmappe=" + utf8(cfg.folder) + "\nsiste=" + utf8(cfg.last) + "\n" + b);
 }
 static void loadCfg() {
     std::string s; readFile(dir + L"tunebar.ini", s);
@@ -511,7 +512,8 @@ static void loadCfg() {
         if (!l.empty() && l.back() == '\r') l.pop_back();
         size_t q = l.find('='); if (q == std::string::npos) continue;
         std::string k = l.substr(0, q), v = l.substr(q + 1); int n = atoi(v.c_str());
-        if (k == "mappe") cfg.folder = wide(v.c_str()); else if (k == "siste") cfg.last = wide(v.c_str());
+        if (k == "sprak") { for (int i = 0; i < kLangs; i++) if (wide(v.c_str()) == kLang[i].code) lang_ = i; }
+        else if (k == "mappe") cfg.folder = wide(v.c_str()); else if (k == "siste") cfg.last = wide(v.c_str());
         else if (k == "posisjon") cfg.pos = atof(v.c_str()); else if (k == "volum") cfg.volume = std::clamp(n, 0, 100);
         else if (k == "shuffle") cfg.shuffle = n; else if (k == "gjenta") cfg.repeat = std::clamp(n, 0, 2);
         else if (k == "coverbakgrunn") cfg.coverBg = n; else if (k == "bevegelse") cfg.drift = n;
@@ -529,7 +531,7 @@ static void setAutostart(bool on) {
 }
 // Programmet het Strek før. Første start tar over innstillinger, autostart og filtyper derfra, og fjerner det gamle.
 static void takeOver() {
-    wstring oldIni = dir + L"strek.ini", ini = dir + L"tunebar.ini", oldExe = dir + L"Strek.exe", exe = dir + L"TuneBar.exe";
+    wstring oldIni = dir + L"strek.ini", ini = dir + L"tunebar.ini", oldExe = dir + L"Strek.exe";
     if (!PathFileExistsW(oldIni.c_str()) || PathFileExistsW(ini.c_str())) return;
     if (HWND o = FindWindowW(GAMMEL L"Window", nullptr)) { // den gamle lagrer innstillingene når den lukkes
         DWORD pid = 0; GetWindowThreadProcessId(o, &pid); HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
@@ -538,12 +540,19 @@ static void takeOver() {
     }
     if (!MoveFileW(oldIni.c_str(), ini.c_str())) return;
     if (RegGetValueW(HKEY_CURRENT_USER, kRun, L"Strek", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS) { setAutostart(true); if (autostart()) RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"Strek"); }
-    static const wchar_t* kOpen = REG L"Classes\\Applications\\Strek.exe\\shell\\open\\command"; wchar_t b[2048]; DWORD n = sizeof b;
-    if (RegGetValueW(HKEY_CURRENT_USER, kOpen, nullptr, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS && StrStrIW(b, oldExe.c_str())) { // filer satt til å åpnes med Strek
-        wstring v = L"\"" + exe + L"\" \"%1\""; RegSetKeyValueW(HKEY_CURRENT_USER, kOpen, nullptr, REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2);
+    DeleteFileW(oldExe.c_str()); DeleteFileW((dir + L"Strek.gammel.exe").c_str());
+}
+// Er mappen flyttet eller fått nytt navn, peker autostart og filtyper på et program som ikke finnes lenger. Da rettes de hit.
+static bool deadLink(const wchar_t* key, const wchar_t* val) {
+    wchar_t b[2048]; DWORD n = sizeof b; if (RegGetValueW(HKEY_CURRENT_USER, key, val, RRF_RT_REG_SZ, nullptr, b, &n) != ERROR_SUCCESS || b[0] != L'"') return false;
+    wstring p = b + 1; size_t q = p.find(L'"'); return q != wstring::npos && !PathFileExistsW(p.substr(0, q).c_str());
+}
+static void repairLinks() {
+    if (deadLink(kRun, L"TuneBar")) setAutostart(true);
+    for (auto k : { REG L"Classes\\Applications\\Strek.exe\\shell\\open\\command", REG L"Classes\\Applications\\TuneBar.exe\\shell\\open\\command" }) if (deadLink(k, nullptr)) {
+        wstring v = L"\"" + dir + L"TuneBar.exe\" \"%1\""; RegSetKeyValueW(HKEY_CURRENT_USER, k, nullptr, REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2);
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     }
-    DeleteFileW(oldExe.c_str()); DeleteFileW((dir + L"Strek.gammel.exe").c_str());
 }
 static void setKeys(bool on) {
     for (int i = 1; i <= 3; i++) UnregisterHotKey(hwnd, i);
@@ -623,7 +632,7 @@ static void step(int d, bool automatic) {
         opos = n;
         if (load(order[n], start)) { saveCfg(); return; }
     }
-    flash = L"Fant ingen låter som kan spilles"; flashUntil = now() + 3;
+    flash = tx(TX_NO_PLAYABLE); flashUntil = now() + 3;
 }
 static void playTrack(int i) {
     if (cfg.shuffle) { // flytt låten hit i rekkefølgen, så resten av runden beholdes
@@ -634,7 +643,7 @@ static void playTrack(int i) {
         }
     } else opos = i;
     if (load(i, true)) saveCfg();
-    else { flash = L"Kan ikke spille denne filen"; flashUntil = now() + 3; }
+    else { flash = tx(TX_CANT_PLAY); flashUntil = now() + 3; }
 }
 static void toggle() {
     if (!stream) step(1, true); else setPlaying(!playing);
@@ -654,13 +663,13 @@ static void buildSpotify() {
     srows.clear(); float y = 0; sNowY = 0;
     auto head = [&](wstring t) { srows.push_back({ 0, y, 26, nullptr, t }); y += 26; };
     auto row = [&](int type, const QItem& q) { srows.push_back({ type, y, ROW, &q, L"" }); y += ROW; };
-    if (!sPlayed.empty()) { head(L"Spilt i denne økten"); for (auto& q : sPlayed) row(1, q); sNowY = y - ROW; } // siste spilte skimtes over
-    if (!sCur.uri.empty()) { head(L"Spilles nå"); row(2, sCur); }
+    if (!sPlayed.empty()) { head(tx(TX_PLAYED)); for (auto& q : sPlayed) row(1, q); sNowY = y - ROW; } // siste spilte skimtes over
+    if (!sCur.uri.empty()) { head(tx(TX_NOW)); row(2, sCur); }
     for (int k = 0; k < 2; k++) {
         bool first = true;
-        for (auto& q : sNext) if ((q.provider == L"queue") == (k == 0)) { if (first) head(k == 0 ? L"Neste i køen" : sContext.empty() ? L"Neste" : L"Neste fra: " + sContext); first = false; row(3, q); }
+        for (auto& q : sNext) if ((q.provider == L"queue") == (k == 0)) { if (first) head(k == 0 ? wstring(tx(TX_NEXT_QUEUE)) : sContext.empty() ? wstring(tx(TX_NEXT)) : tx(TX_NEXT_FROM, sContext)); first = false; row(3, q); }
     }
-    if (rem.svc == 1 && sNext.empty()) head(L"Åpne «Play queue» i TIDAL for å se køen her");
+    if (rem.svc == 1 && sNext.empty()) head(tx(TX_TIDAL_HINT));
 }
 static void filter() {
     view.clear(); vector<wstring> words; wstring q = lower(query); size_t a = 0;
@@ -699,7 +708,7 @@ static void resort() {
 static void openFile(const wstring& p) {
     int i = -1; for (int k = 0; k < (int)tracks.size(); k++) if (!_wcsicmp(tracks[k].path.c_str(), p.c_str())) { i = k; break; }
     if (i < 0) {
-        WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d) || d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { flash = L"Finner ikke filen"; flashUntil = now() + 3; return; }
+        WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d) || d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { flash = tx(TX_FILE_MISSING); flashUntil = now() + 3; return; }
         Track t; t.path = p; t.mt = fileTime(d.ftLastWriteTime); t.title = PathFindFileNameW(p.c_str()); size_t e = t.title.find_last_of(L'.'); if (e != wstring::npos && e) t.title.erase(e);
         t.key = sortKey(t.title); t.ext = true; tracks.push_back(t); order.push_back((int)tracks.size() - 1); resort();
         for (int k = 0; k < (int)tracks.size(); k++) if (tracks[k].path == p) i = k;
@@ -711,7 +720,9 @@ static u64 folderStamp() {
     WIN32_FILE_ATTRIBUTE_DATA d; return GetFileAttributesExW(cfg.folder.c_str(), GetFileExInfoStandard, &d) ? fileTime(d.ftLastWriteTime) : 0;
 }
 static void rescan() { folderTime = folderStamp(); post({ 0, 0, cfg.folder, 0 }); }
+static bool langOpen = false; // språklisten vises i stedet for innstillingene
 static void setDrawer(bool on) {
+    langOpen = false;
     if (on == dopen) return;
     dopen = on; dirty = true;
     if (on) {
@@ -759,7 +770,7 @@ static void pickAccent() {
     accent = { f(r), f(g), f(b), 1 };
 }
 static IDWriteTextFormat* format(const wchar_t* fam, float size, DWRITE_FONT_WEIGHT w, DWRITE_TEXT_ALIGNMENT al) {
-    IDWriteTextFormat* f = nullptr; dw->CreateTextFormat(fam, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"nb-NO", &f);
+    IDWriteTextFormat* f = nullptr; dw->CreateTextFormat(fam, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-US", &f);
     f->SetTextAlignment(al); f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER); f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     IDWriteInlineObject* e = nullptr; dw->CreateEllipsisTrimmingSign(f, &e); DWRITE_TRIMMING t{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 }; f->SetTrimming(&t, e); release(e);
     return f;
@@ -832,8 +843,8 @@ static void drawPanel(float y) {
         } else { fill(c, white(0.08f), 4); text(L"\uE8D6", fIcon, c, white(0.5f)); }
     }
     // tittel og artist, sentrert i hele spilleren
-    wstring title = rs ? (rem.title.empty() ? svcName() : rem.title) : cur >= 0 ? tracks[cur].title : !scanned ? L"Leser musikkmappen …" : tracks.empty() ? L"Ingen låter i mappen" : L"TuneBar";
-    wstring sub = rs ? rem.artist : cur >= 0 ? tracks[cur].artist : tracks.empty() && scanned ? L"Velg mappe i tannhjulet" : L"Trykk på play";
+    wstring title = rs ? (rem.title.empty() ? svcName() : rem.title) : cur >= 0 ? tracks[cur].title : !scanned ? tx(TX_SCANNING) : tracks.empty() ? tx(TX_EMPTY) : L"TuneBar";
+    wstring sub = rs ? rem.artist : cur >= 0 ? tracks[cur].artist : tracks.empty() && scanned ? tx(TX_PICK_HINT) : tx(TX_PRESS_PLAY);
     D2D1_RECT_F tr{ inset, y + 6, W - inset, y + 24 }, sr{ inset, y + 23, W - inset, y + 38 };
     // volum på høykant til venstre, i hele høyden ned til spolelinjen
     float vx = cfg.coverBg ? 17 : 10; volY0 = y + 8; volY1 = y + PH - 14; int vol = rs ? remVol : cfg.volume;
@@ -854,7 +865,7 @@ static void drawPanel(float y) {
     D2D1_RECT_F seek{ 0, y + PH - 8, W, y + PH };
     bool sk = in(seek) || drag == 1;
     double len = duration(); if (sk && len > 0) sub = clock(drag == 1 ? seekTo : std::clamp(mxp / W, 0.f, 1.f) * len) + L" / " + clock(len);
-    else if (vo) sub = vol < 0 ? wstring(L"Fant ikke lyden fra ") + svcName() : (rs ? svcName() + wstring(L"-volum ") : L"Volum ") + std::to_wstring(vol) + L" %";
+    else if (vo) sub = vol < 0 ? tx(TX_NO_SOUND, svcName()) : rs ? tx(TX_SVC_VOL, svcName(), std::to_wstring(vol)) : tx(TX_VOL, std::to_wstring(vol));
     else if (now() < flashUntil) sub = flash;
     text(sub, fSub, sr, white(0.78f));
 
@@ -874,16 +885,16 @@ static void drawList() {
     D2D1_RECT_F s{ 10, HEAD, W - 10, HEAD + SEARCH - 6 }; hit(H_SEARCH, s);
     fill(s, white(0.07f), 6); text(L"\uE721", fIconS, { s.left + 4, s.top, s.left + 24, s.bottom }, white(0.6f));
     bool focus = GetForegroundWindow() == hwnd;
-    if (query.empty()) text(L"Søk i " + std::to_wstring(tracks.size()) + L" låter", fRow, { s.left + 28, s.top, s.right - 8, s.bottom }, white(0.5f));
+    if (query.empty()) text(tx(TX_SEARCH, std::to_wstring(tracks.size())), fRow, { s.left + 28, s.top, s.right - 8, s.bottom }, white(0.5f));
     else text(query + (focus ? L"|" : L""), fRow, { s.left + 28, s.top, s.right - 8, s.bottom }, white(1));
-    static const wchar_t* names[] = { L"Navn", L"Lagt til", L"Utgivelse" };
+    const wchar_t* names[] = { tx(TX_NAME), tx(TX_ADDED), tx(TX_RELEASED) };
     for (int i = 0; i < 3; i++) {
         D2D1_RECT_F c{ W / 2 - 147 + i * 98, HEAD + SEARCH - 1, W / 2 - 49 + i * 98, HEAD + SEARCH + 20 }; bool o = hit(H_SORT, c, i), me = cfg.sort == i;
         if (me || o) fill(c, white(me ? 0.10f : 0.05f), 5);
         text(me ? wstring(names[i]) + (cfg.desc ? L"  \u2193" : L"  \u2191") : names[i], fSub, c, white(me ? 1 : 0.6f));
     }
     float top = TOP; D2D1_RECT_F area{ 0, top, W, LH };
-    if (view.empty()) { text(tracks.empty() ? L"Ingen låter i mappen" : L"Ingen treff", fSub, { 0, top, W, top + 60 }, white(0.6f)); return; }
+    if (view.empty()) { text(tracks.empty() ? tx(TX_EMPTY) : tx(TX_NO_HITS), fSub, { 0, top, W, top + 60 }, white(0.6f)); return; }
     rt->PushAxisAlignedClip(area, D2D1_ANTIALIAS_MODE_ALIASED);
     int a = std::max(0, (int)(scroll / ROW)), b = std::min((int)view.size(), (int)((scroll + viewH()) / ROW) + 1);
     vector<Job> need;
@@ -919,7 +930,7 @@ static void drawBar() {
 }
 static void drawSpotify() {
     float top = topY(); D2D1_RECT_F area{ 0, top, W, LH };
-    if (srows.empty()) { text(sState == 3 ? L"Oppdater Spotify for å se køen her" : sState == 2 ? L"Fikk ikke lest køen fra Spotify" : sState == 1 ? L"Køen er tom" : L"Leser køen …", fSub, { 0, top, W, top + 60 }, white(0.6f)); return; }
+    if (srows.empty()) { text(sState == 3 ? tx(TX_UPDATE_SPOTIFY) : sState == 2 ? tx(TX_QUEUE_FAIL) : sState == 1 ? tx(TX_QUEUE_EMPTY) : tx(TX_QUEUE_READING), fSub, { 0, top, W, top + 60 }, white(0.6f)); return; }
     rt->PushAxisAlignedClip(area, D2D1_ANTIALIAS_MODE_ALIASED); vector<wstring> need;
     for (auto& s : srows) {
         float y = top + s.y - scroll; if (y + s.h < top || y > LH) continue;
@@ -938,17 +949,24 @@ static void drawSpotify() {
     drawBar(); rt->PopAxisAlignedClip();
 }
 static void drawSettings() {
-    static const wchar_t* al[] = { L"Midt", L"Venstre", L"Høyre" };
-    auto b = [](bool v) { return wstring(v ? L"På" : L"Av"); };
-    struct R { const wchar_t* n; wstring v; bool on; } rows[] = {
-        { L"Musikkmappe", cfg.folder, false }, { L"Bakgrunn", cfg.coverBg ? L"Cover" : L"Lite bilde", false }, { L"Rolig bevegelse i cover", b(cfg.drift), cfg.drift },
-        { L"Plassering", al[cfg.align], false }, { L"Alltid synlig", b(cfg.always), cfg.always }, { L"Medietaster", b(cfg.keys), cfg.keys }, { L"Spotify og TIDAL", b(cfg.spotify), cfg.spotify },
-        { L"Start med Windows", b(autostart()), autostart() }, { L"Avslutt TuneBar", L"", false } };
-    float y = HEAD; int i = 0;
+    float y = HEAD;
+    if (langOpen) {
+        for (int i = 0; i < kLangs; i++, y += 24) {
+            D2D1_RECT_F q{ 6, y, W - 6, y + 23 }; if (hit(H_SET, q, 100 + i)) fill(q, white(0.09f), 6);
+            text(kLang[i].name, fRow, { 14, y, W - 40, y + 23 }, i == lang_ ? accent : white(0.95f)); if (i == lang_) text(L"\uE73E", fIconS, { W - 34, y, W - 14, y + 23 }, accent);
+        }
+        return;
+    }
+    const wchar_t* al[] = { tx(TX_CENTER), tx(TX_LEFT), tx(TX_RIGHT) };
+    auto b = [](bool v) { return wstring(tx(v ? TX_ON : TX_OFF)); };
+    struct R { int id; const wchar_t* n; wstring v; bool on; } rows[] = {
+        { 0, tx(TX_FOLDER), cfg.folder, false }, { 1, tx(TX_BACKGROUND), tx(cfg.coverBg ? TX_COVER : TX_SMALL), false }, { 2, tx(TX_DRIFT), b(cfg.drift), cfg.drift },
+        { 3, tx(TX_PLACEMENT), al[cfg.align], false }, { 4, tx(TX_ALWAYS), b(cfg.always), cfg.always }, { 5, tx(TX_KEYS), b(cfg.keys), cfg.keys }, { 6, tx(TX_SVCS), b(cfg.spotify), cfg.spotify },
+        { 7, tx(TX_AUTOSTART), b(autostart()), autostart() }, { 9, tx(TX_LANGUAGE), kLang[lang_].name, false }, { 8, tx(TX_QUIT), L"", false } };
     for (auto& r : rows) {
-        D2D1_RECT_F q{ 6, y, W - 6, y + 31 }; if (hit(H_SET, q, i)) fill(q, white(0.09f), 6);
-        text(r.n, fRow, { 14, y, 170, y + 31 }, white(0.95f)); text(r.v, fRight, { 130, y, W - 14, y + 31 }, r.on ? accent : white(0.65f));
-        y += 32; i++;
+        D2D1_RECT_F q{ 6, y, W - 6, y + 28 }; if (hit(H_SET, q, r.id)) fill(q, white(0.09f), 6);
+        text(r.n, fRow, { 14, y, 220, y + 28 }, white(0.95f)); text(r.v, fRight, { 130, y, W - 14, y + 28 }, r.on ? accent : white(0.65f));
+        y += 29;
     }
 }
 
@@ -967,7 +985,7 @@ static void render() {
             for (int i = 0; i < 2; i++) {
                 D2D1_RECT_F r{ W / 2 - 104 + i * 104, 6, W / 2 + i * 104, 28 }; bool o = hit(i ? H_TAB1 : H_TAB0, r);
                 if (tab == i || o) fill(r, white(tab == i ? 0.12f : 0.06f), 6);
-                text(i ? L"Innstillinger" : rs ? L"Kø" : L"Spilleliste", fCenter, r, white(tab == i ? 1 : 0.65f));
+                text(i ? tx(TX_SETTINGS) : rs ? tx(TX_QUEUE) : tx(TX_PLAYLIST), fCenter, r, white(tab == i ? 1 : 0.65f));
             }
             if (tab == 0) { if (rs) drawSpotify(); else drawList(); } else drawSettings();
             rt->PopAxisAlignedClip();
@@ -1043,7 +1061,7 @@ static void tick() {
 static void pickFolder() {
     dialog = true; IFileOpenDialog* d = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) {
-        d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM); d->SetTitle(L"Velg musikkmappe"); IShellItem *s = nullptr, *o = nullptr;
+        d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM); d->SetTitle(tx(TX_PICK_TITLE)); IShellItem *s = nullptr, *o = nullptr;
         if (SUCCEEDED(SHCreateItemFromParsingName(cfg.folder.c_str(), nullptr, IID_PPV_ARGS(&o)))) { d->SetFolder(o); o->Release(); }
         if (SUCCEEDED(d->Show(hwnd)) && SUCCEEDED(d->GetResult(&s))) {
             PWSTR p; if (SUCCEEDED(s->GetDisplayName(SIGDN_FILESYSPATH, &p))) { cfg.folder = p; while (cfg.folder.size() > 1 && cfg.folder.back() == L'\\') cfg.folder.pop_back(); CoTaskMemFree(p); saveCfg(); scanned = false; rescan(); }
@@ -1054,7 +1072,9 @@ static void pickFolder() {
     dialog = false; leftAt = now(); dirty = true;
 }
 static void setting(int i) {
+    if (i >= 100) { lang_ = std::clamp(i - 100, 0, kLangs - 1); langOpen = false; flash.clear(); flashUntil = 0; buildSpotify(); saveCfg(); dirty = true; return; }
     switch (i) {
+    case 9: langOpen = true; dirty = true; return;
     case 0: pickFolder(); return;
     case 1: cfg.coverBg = !cfg.coverBg; break;
     case 2: cfg.drift = !cfg.drift; break;
@@ -1083,26 +1103,26 @@ static void jumpSpotify(int i) {
     if (srows[i].type == 2) { if (!rem.playing) sendRemote(R_PLAY); return; }
     if (now() - jumpAt < 2) return; // dobbeltklikk skal ikke hoppe to ganger
     if (rem.svc) {
-        if (srows[i].type == 1) { flash = L"TIDAL kan ikke spille denne om igjen herfra"; flashUntil = now() + 2.5; return; }
-        jumpAt = now(); tidalCmd({ T_PLAY, srows[i].q->name, srows[i].q->artist }); flash = L"Bytter låt …"; flashUntil = now() + 2; return;
+        if (srows[i].type == 1) { flash = tx(TX_TIDAL_REPLAY); flashUntil = now() + 2.5; return; }
+        jumpAt = now(); tidalCmd({ T_PLAY, srows[i].q->name, srows[i].q->artist }); flash = tx(TX_SWITCHING); flashUntil = now() + 2; return;
     }
     jumpAt = now(); QItem q = *srows[i].q; if (srows[i].type == 1) q.uid.clear();
     // Plassen i listen stemmer bare når den er nylest og låten ikke er i ferd med å bytte.
     if (now() - queueAt > 6 || now() - songAt < 2.5 || rem.len - position() < 3) q.raw = -1;
     auto* copy = new QItem(q); HANDLE t = CreateThread(nullptr, 0, jumpThread, copy, 0, nullptr); if (t) CloseHandle(t); else delete copy;
-    flash = L"Bytter låt …"; flashUntil = now() + 2;
+    flash = tx(TX_SWITCHING); flashUntil = now() + 2;
 }
 static void click() {
     Hit h = find(mxp, myp); dirty = true;
     switch (h.id) {
     case H_SHUF:
         if (rs && rem.svc) { tidalCmd({ T_SHUFFLE }); break; }
-        if (rs) { if (rem.canShuffle) { shufWant = !rem.shuffle; shufAt = now(); sendRemote(R_SHUFFLE, shufWant); } else { flash = L"Spotify tillater ikke dette nå"; flashUntil = now() + 1.5; } break; }
-        cfg.shuffle = !cfg.shuffle; buildOrder(); saveCfg(); flash = cfg.shuffle ? L"Shuffle på" : L"Shuffle av"; flashUntil = now() + 1.2; break;
+        if (rs) { if (rem.canShuffle) { shufWant = !rem.shuffle; shufAt = now(); sendRemote(R_SHUFFLE, shufWant); } else { flash = tx(TX_DENIED); flashUntil = now() + 1.5; } break; }
+        cfg.shuffle = !cfg.shuffle; buildOrder(); saveCfg(); flash = cfg.shuffle ? tx(TX_SHUF_ON) : tx(TX_SHUF_OFF); flashUntil = now() + 1.2; break;
     case H_REP:
         if (rs && rem.svc) { tidalCmd({ T_REPEAT }); break; }
-        if (rs) { if (rem.canRepeat) sendRemote(R_REPEAT, (rem.repeat + 1) % 3); else { flash = L"Spotify tillater ikke dette nå"; flashUntil = now() + 1.5; } break; }
-        cfg.repeat = (cfg.repeat + 1) % 3; saveCfg(); flash = cfg.repeat == 0 ? L"Gjenta av" : cfg.repeat == 1 ? L"Gjenta alle" : L"Gjenta én"; flashUntil = now() + 1.2; break;
+        if (rs) { if (rem.canRepeat) sendRemote(R_REPEAT, (rem.repeat + 1) % 3); else { flash = tx(TX_DENIED); flashUntil = now() + 1.5; } break; }
+        cfg.repeat = (cfg.repeat + 1) % 3; saveCfg(); flash = cfg.repeat == 0 ? tx(TX_REP_OFF) : cfg.repeat == 1 ? tx(TX_REP_ALL) : tx(TX_REP_ONE); flashUntil = now() + 1.2; break;
     case H_PREV: uiStep(-1); break;
     case H_PLAY: uiToggle(); break;
     case H_NEXT: uiStep(1); break;
@@ -1111,12 +1131,12 @@ static void click() {
         else if (rs) { // egen musikk; en tjeneste som akkurat er i ferd med å starte, skal ikke ta over igjen
             bool was = rem.playing; setSource(false); ownUntil = now() + 2; if (!playing) toggle(); if (playing && !was) sendRemote(R_PAUSE);
         } else if (rem.present) { ownUntil = 0; if (playing) setPlaying(false); sendRemote(R_SOURCE, rem.mask & 1 ? 0 : 1); setSource(true); }
-        else { flash = L"Åpne Spotify eller TIDAL og spill noe først"; flashUntil = now() + 2.5; } break;
+        else { flash = tx(TX_OPEN_FIRST); flashUntil = now() + 2.5; } break;
     case H_SORT: if (cfg.sort == h.arg) cfg.desc = !cfg.desc; else { cfg.sort = h.arg; cfg.desc = h.arg != 0; } resort(); scroll = scrollTo = 0; saveCfg(); break; // datoer: nyeste først
     case H_GEAR: setDrawer(!dopen); break;
     case H_SEEK: if (rs ? rem.canSeek && rem.len > 0 : stream && length_ > 0) { drag = 1; SetCapture(hwnd); dragMove(); } break;
     case H_TAB0: tab = 0; break;
-    case H_TAB1: tab = 1; break;
+    case H_TAB1: tab = 1; langOpen = false; break;
     case H_SEARCH: SetForegroundWindow(hwnd); SetFocus(hwnd); break;
     case H_ROW: playTrack(h.arg); break;
     case H_VSLIDE: drag = 3; SetCapture(hwnd); dragMove(); break;
@@ -1203,7 +1223,7 @@ static void onRemote(Remote* r) {
     bool nc = r->newCover; if (r->title != rem.title) marquee = 0; r->cover = {}; rem = std::move(*r); delete r;
     if (shufAt > 0) { // Spotify svarer "ok" også når den nekter, så resultatet må sjekkes
         if (!rem.present || rem.shuffle == shufWant) shufAt = 0;
-        else if (now() - shufAt > 1.5) { shufAt = 0; flash = rem.shuffle ? L"Spotify låser shuffle på for denne listen" : L"Spotify tillater ikke shuffle her"; flashUntil = now() + 3.5; dirty = true; }
+        else if (now() - shufAt > 1.5) { shufAt = 0; flash = rem.shuffle ? tx(TX_SHUF_LOCKED) : tx(TX_SHUF_DENIED); flashUntil = now() + 3.5; dirty = true; }
     }
     if (!cfg.spotify) noRemote(); else if (news) askQueue(true);
     if (swap) { buildSpotify(); remVol = -1; volAsked = -9; if (dopen) showCurrent(); }
@@ -1241,8 +1261,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (dopen && p.y / scale_ < LH) { if (tab == 0) { scrollTo = std::clamp(scrollTo - d * ROW * 3, 0.f, maxScroll()); dirty = true; } }
         else if (hotHit.id == H_VSLIDE && (!rs || remVol >= 0)) setVol((rs ? remVol : cfg.volume) + (d > 0 ? 1 : -1)); // over slideren: ett hakk = 1 %
         else if (rs && rem.svc) sendRemote(R_VOLUME, d * 4);
-        else if (rs) { if (remVol < 0) volAsked = -9; else { setVol(remVol + (int)std::lround(d * 4)); flash = L"Spotify-volum " + std::to_wstring(remVol) + L" %"; flashUntil = now() + 1.2; } }
-        else { cfg.volume = std::clamp(cfg.volume + (int)std::lround(d * 4), 0, 100); applyVolume(); flash = L"Volum " + std::to_wstring(cfg.volume) + L" %"; flashUntil = now() + 1.2; dirty = true; }
+        else if (rs) { if (remVol < 0) volAsked = -9; else { setVol(remVol + (int)std::lround(d * 4)); flash = tx(TX_SVC_VOL, svcName(), std::to_wstring(remVol)); flashUntil = now() + 1.2; } }
+        else { cfg.volume = std::clamp(cfg.volume + (int)std::lround(d * 4), 0, 100); applyVolume(); flash = tx(TX_VOL, std::to_wstring(cfg.volume)); flashUntil = now() + 1.2; dirty = true; }
         return 0;
     }
     case WM_KEYDOWN: key(w); return 0;
@@ -1279,8 +1299,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_REMOTE: onRemote((Remote*)l); return 0;
     case WM_QUEUE: onQueue((QueueMsg*)l); return 0;
-    case WM_JUMPED: askQueue(true); flash = w ? wstring() : rem.svc ? wstring(L"Åpne TIDAL-vinduet og prøv igjen") : L"Spotify kunne ikke bytte til låten"; flashUntil = now() + (w ? 0 : 2.5); if (w) scrollTo = std::clamp(sNowY, 0.f, maxScroll()); dirty = true; return 0;
-    case WM_REMVOL: if (drag != 3 && !(l && now() - volSet < 2 && (int)w >= 0) && ((int)w < 0 || remVol < 0 || std::abs((int)w - remVol) > (l ? 1 : 0))) remVol = (int)w; dirty = true; if (l) return 0; flash = (int)w < 0 ? wstring(L"Fant ikke lyden fra ") + svcName() : svcName() + wstring(L"-volum ") + std::to_wstring((int)w) + L" %"; flashUntil = now() + 1.2; dirty = true; return 0;
+    case WM_JUMPED: askQueue(true); flash = w ? wstring() : wstring(tx(rem.svc ? TX_TIDAL_OPEN : TX_JUMP_FAIL)); flashUntil = now() + (w ? 0 : 2.5); if (w) scrollTo = std::clamp(sNowY, 0.f, maxScroll()); dirty = true; return 0;
+    case WM_REMVOL: if (drag != 3 && !(l && now() - volSet < 2 && (int)w >= 0) && ((int)w < 0 || remVol < 0 || std::abs((int)w - remVol) > (l ? 1 : 0))) remVol = (int)w; dirty = true; if (l) return 0; flash = (int)w < 0 ? tx(TX_NO_SOUND, svcName()) : tx(TX_SVC_VOL, svcName(), std::to_wstring((int)w)); flashUntil = now() + 1.2; dirty = true; return 0;
     case WM_DPICHANGED: case WM_DISPLAYCHANGE: layout(); return 0;
     case WM_SETTINGCHANGE: if (w == SPI_SETWORKAREA) layout(); return 0;
     case WM_CLOSE: DestroyWindow(h); return 0;
@@ -1301,10 +1321,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (o && !pending.empty()) SendMessageTimeoutW(o, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 5000, &res); else if (o) PostMessage(o, WM_WAKE, 0, 0);
         return 0;
     }
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); dir = exeDir(); takeOver(); loadCfg();
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); dir = exeDir(); takeOver(); repairLinks(); loadCfg();
 
     BASS_SetConfig(BASS_CONFIG_DEV_DEFAULT, 1); BASS_SetConfig(BASS_CONFIG_BUFFER, 1000); BASS_SetConfig(BASS_CONFIG_UPDATEPERIOD, 100);
-    if (!BASS_Init(-1, 48000, 0, nullptr, nullptr) && !BASS_Init(0, 48000, 0, nullptr, nullptr)) { MessageBoxW(nullptr, L"Fikk ikke startet lyden.", L"TuneBar", MB_ICONERROR); return 1; }
+    if (!BASS_Init(-1, 48000, 0, nullptr, nullptr) && !BASS_Init(0, 48000, 0, nullptr, nullptr)) { MessageBoxW(nullptr, tx(TX_AUDIO_FAIL), L"TuneBar", MB_ICONERROR); return 1; }
     BASS_Pause();
     for (auto p : { L"bassopus.dll", L"basswebm.dll", L"bassflac.dll" }) BASS_PluginLoad((const char*)(dir + p).c_str(), BASS_UNICODE);
 
