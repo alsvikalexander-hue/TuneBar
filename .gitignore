@@ -1,0 +1,7 @@
+# Ferdig program og personlige filer (innstillinger, sangliste, cover)
+/app/
+# Kompilator og BASS, lastes ned hver for seg
+/verktoy/
+*.exe
+*.dll
+*.tmp

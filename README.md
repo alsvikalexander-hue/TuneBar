@@ -1,0 +1,28 @@
+# Strek
+
+Minimal musikkspiller for Windows. Start `app\Strek.exe`. I ro er den en tynn strek over oppgavelinjen; hold musen over for å åpne den.
+
+- Klikk nederst i spilleren for å spole, og bruk musehjulet for volum.
+- Tannhjulet åpner spilleliste, søk og innstillinger. Der ligger også «Avslutt Strek».
+- I listen: skriv for å søke, piltaster og Enter for å spille, Esc for å lukke.
+- Listen kan sorteres på navn, lagt til (endringsdato) og utgivelse. Trykk én gang til for å snu rekkefølgen.
+- Åpne en låt med Strek fra Utforsker, så spilles den med en gang.
+- Pilene nede til høyre bytter mellom egen musikk, Spotify og TIDAL (de som er åpne). Starter én, settes de andre på pause.
+- TIDAL: køen vises når «Play queue» er åpen i TIDAL-vinduet. Shuffle, gjenta og klikk i køen krever at TIDAL-vinduet finnes (ikke bare i systemstatusfeltet).
+- Når Spotify vises, åpner tannhjulet køen: spilt i denne økten (siden Strek ble startet), spilles nå, og neste låter. Trykk på en låt for å hoppe til den; resten av køen beholdes. Listen leses fra `spotify_cli.exe`, som følger med Spotify fra spotify.com, og små cover hentes fra Spotifys bildeserver.
+- Volum: hold musen over høyttaleren og dra i slideren. Trykk på høyttaleren for å dempe. Når Spotify vises, endres Spotifys nivå i volummikseren i Windows.
+- Shuffle i Spotify kan bare slås av der Spotify selv tillater det. Strek sier fra hvis Spotify nekter.
+- Formater: WebM, MKA, MP3, FLAC, OGG, Opus, M4A/AAC, WAV, AIFF og WMA.
+
+Alt lagres i `app`: `strek.ini` (innstillinger), `bibliotek.tsv` (titler og artister) og `cover.cache` (små cover). De to siste kan slettes og lages på nytt.
+
+## Bygge selv
+
+Repoet inneholder bare kildekoden. Lag mappen `verktoy` og pakk ut dette i den:
+
+- `llvm-mingw-…-ucrt-x86_64` fra [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (testet med 20261215)
+- `bass24`, `bassopus24`, `basswebm24` og `bassflac24` fra [un4seen.com](https://www.un4seen.com), hver i sin egen mappe med det navnet
+
+Kjør så `powershell -ExecutionPolicy Bypass -File bygg.ps1`. Ferdig program havner i `app`.
+
+Lyden bruker BASS fra un4seen.com, som er gratis til ikke-kommersiell bruk.
