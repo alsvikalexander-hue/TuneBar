@@ -466,7 +466,7 @@ static void noRemote() { int k = rem.svc; rem = {}; rem.svc = k; }
 static QItem tidalItem(const wstring& t, const wstring& a) { QItem q; q.uri = L"tidal:" + t + L"\t" + a; q.name = t; q.artist = a; return q; }
 static wstring sContext; static int sState = 0; static double askedAt = 0; // Spotify: økt og kø (sState 1 = lest, 2 = feilet, 3 = mangler)
 struct SRow { int type; float y, h; const QItem* q; wstring head; }; static vector<SRow> srows; static double jumpAt = -9, queueAt = -9, songAt = -9, shufAt = 0; static bool shufWant = false;
-static int remVol = -1, unmute[2] = { 50, 50 }; static bool volOpen = false; static float volX0 = 36, volX1 = 284; // egen musikk bruker cfg.volume
+static int remVol = -1, unmute[2] = { 50, 50 }; static float volY0 = 0, volY1 = 1; static double volAsked = -9, volSet = -9; // egen musikk bruker cfg.volume
 static float sNowY = 0; // type 0 overskrift, 1 spilt, 2 nå, 3 kommer
 static wstring pending; // fil som skal åpnes når mappen er lest
 static bool scanned = false; static u64 folderTime = 0;
@@ -542,7 +542,7 @@ static void setSource(bool spotify) {
     if (rs == spotify) return;
     rs = spotify; marquee = 0; drag = 0; cover = rs ? coverRemote : coverLocal; makeCoverBitmaps(); pickAccent(); dirty = true;
     if (dopen) showCurrent();
-    volOpen = false; if (rs) { askQueue(true); sendRemote(R_GETVOL); }
+    if (rs) { askQueue(true); volAsked = -9; }
 }
 static void setTick() {
     UINT ms = pv > 0 || panelOpen ? (cfg.drift && cfg.coverBg && active() && !cover.px.empty() && pv > 0 ? 33 : 100) : 500;
@@ -802,7 +802,7 @@ static void drawPanel(float y) {
         fill(all, black(0.55f));
     }
     if (!cfg.coverBg) {
-        inset = 62; D2D1_RECT_F c{ 8, y + 10, 56, y + 58 };
+        inset = 66; D2D1_RECT_F c{ 21, y + 14, 61, y + 54 };
         if (bmCover) {
             auto z = bmCover->GetSize(); float s = std::min(z.width, z.height); D2D1_RECT_F src{ (z.width - s) / 2, (z.height - s) / 2, (z.width + s) / 2, (z.height + s) / 2 };
             rt->DrawBitmap(bmCover, c, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, src);
@@ -812,15 +812,12 @@ static void drawPanel(float y) {
     wstring title = rs ? (rem.title.empty() ? svcName() : rem.title) : cur >= 0 ? tracks[cur].title : !scanned ? L"Leser musikkmappen …" : tracks.empty() ? L"Ingen låter i mappen" : L"Strek";
     wstring sub = rs ? rem.artist : cur >= 0 ? tracks[cur].artist : tracks.empty() && scanned ? L"Velg mappe i tannhjulet" : L"Trykk på play";
     D2D1_RECT_F tr{ inset, y + 6, W - inset, y + 24 }, sr{ inset, y + 23, W - inset, y + 38 };
-    // høyttaleren åpner en slider der tittelen står, så ingen knapper dekkes
-    float sx = cfg.coverBg ? 17 : W - 41; D2D1_RECT_F sp{ sx - 11, y + 6, sx + 11, y + 28 }, vz{ cfg.coverBg ? 6.f : inset - 6, y + 4, W - 30, y + 28 };
-    bool vo = drag == 3 || in(sp) || (volOpen && in(vz)); if (vo && !volOpen && rs) sendRemote(R_GETVOL); volOpen = vo;
-    int vol = rs ? remVol : cfg.volume; volX0 = cfg.coverBg ? 40 : inset + 6; volX1 = cfg.coverBg ? W - 40 : W - 62;
-    bool over = !vo && hit(H_TITLE, { inset, y + 4, W - inset, y + 24 });
-    if (vo) {
-        hit(H_VSLIDE, { volX0 - 8, y + 4, volX1 + 8, y + 28 }); float vx = volX0 + (volX1 - volX0) * std::max(0, vol) / 100;
-        fill({ volX0, y + 15, volX1, y + 19 }, white(0.25f), 2); fill({ volX0, y + 15, vx, y + 19 }, accent, 2); fill({ vx - 6, y + 11, vx + 6, y + 23 }, white(1), 6);
-    }
+    // volum på høykant til venstre; med lite coverbilde er det ikke plass til høyttaleren under
+    float vx = cfg.coverBg ? 17 : 10; volY0 = y + (cfg.coverBg ? 9 : 12); volY1 = y + (cfg.coverBg ? 39 : 56); int vol = rs ? remVol : cfg.volume;
+    bool vo = hit(H_VSLIDE, { vx - 10, y + 2, vx + (cfg.coverBg ? 12 : 8), volY1 + 4 }) || drag == 3;
+    bool over = hit(H_TITLE, { inset, y + 4, W - inset, y + 24 });
+    { float vy = volY1 - (volY1 - volY0) * std::max(0, vol) / 100, k = vo ? 5 : 4;
+      fill({ vx - 1.5f, volY0, vx + 1.5f, volY1 }, white(0.28f), 1.5f); fill({ vx - 1.5f, vy, vx + 1.5f, volY1 }, accent, 1.5f); fill({ vx - k, vy - k, vx + k, vy + k }, white(vol < 0 ? 0.4f : 1), k); }
     IDWriteTextLayout* tl = nullptr; dw->CreateTextLayout(title.c_str(), (UINT32)title.size(), fTitle, 4000, 18, &tl);
     DWRITE_TEXT_METRICS tm{}; if (tl) { DWRITE_TRIMMING none{}; tl->SetTrimming(&none, nullptr); tl->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING); tl->GetMetrics(&tm); }
     if (over && tl && tm.width > tr.right - tr.left) {
@@ -828,7 +825,7 @@ static void drawPanel(float y) {
         rt->PushAxisAlignedClip(tr, D2D1_ANTIALIAS_MODE_ALIASED); br->SetColor(white(1));
         rt->DrawTextLayout({ x, tr.top }, tl, br); rt->DrawTextLayout({ x + span, tr.top }, tl, br);
         rt->PopAxisAlignedClip();
-    } else if (vo) marquee = 0; else { marquee = 0; text(title, fTitle, tr, white(1)); }
+    } else { marquee = 0; text(title, fTitle, tr, white(1)); }
     release(tl);
 
     D2D1_RECT_F seek{ 0, y + PH - 8, W, y + PH };
@@ -844,7 +841,7 @@ static void drawPanel(float y) {
     button(H_PLAY, m, cy, 15, active() ? L"\uE769" : L"\uE768", fIcon, white(1));
     button(H_NEXT, m + 42, cy, 14, L"\uE893", fIcon, white(0.95f));
     button(H_REP, m + 84, cy, 14, rep == 2 ? L"\uE8ED" : L"\uE8EE", fIconS, rep ? accent : dim);
-    button(H_VOL, sx, y + 17, 11, vol == 0 ? L"\uE74F" : vol > 0 && vol < 34 ? L"\uE993" : vol > 0 && vol < 67 ? L"\uE994" : L"\uE995", fIconS, dim);
+    if (cfg.coverBg) button(H_VOL, vx, cy, 11, vol == 0 ? L"\uE74F" : vol > 0 && vol < 34 ? L"\uE993" : vol > 0 && vol < 67 ? L"\uE994" : L"\uE995", fIconS, dim);
     button(H_GEAR, W - 17, y + 17, 11, L"\uE713", fIconS, dopen ? accent : dim);
     if (cfg.spotify) button(H_SOURCE, W - 17, cy, 11, L"\uE8AB", fIconS, !rs ? dim : rem.svc ? D2D1_COLOR_F{ 0.2f, 1, 0.93f, 1 } : D2D1_COLOR_F{ 0.12f, 0.84f, 0.38f, 1 }); // egen musikk > Spotify > TIDAL
     hit(H_SEEK, seek);
@@ -1004,6 +1001,8 @@ static void tick() {
         if (f != hiddenFs) { hiddenFs = f; ShowWindow(hwnd, f ? SW_HIDE : SW_SHOWNOACTIVATE); if (!f) SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
     }
     if (rs && dopen && tab == 0 && t - askedAt > 4) { askedAt = t; askQueue(false); } // fanger opp endringer i køen
+    // følger med når volumet endres i appen selv, men bare mens spilleren er synlig
+    if (rs && pv > 0 && t - volSet > 2.2 && t - volAsked > (mouseIn || dopen ? 3 : 20)) { volAsked = t; if (rem.svc) sendRemote(R_GETVOL); else spotifyVolume(-1); }
     bool inside = cursorInside();
     if (mouseIn && !inside) { mouseIn = false; hotHit = { H_NONE, {}, 0 }; dirty = true; }
     if (inside) leftAt = t;
@@ -1047,10 +1046,10 @@ static void setting(int i) {
     saveCfg(); setTick(); dirty = true;
 }
 static void setVol(int v) {
-    v = std::clamp(v, 0, 100); if (rs) { if (v != remVol) sendRemote(R_SETVOL, v); remVol = v; } else { cfg.volume = v; applyVolume(); } dirty = true;
+    v = std::clamp(v, 0, 100); if (rs) { volSet = now(); if (v != remVol) { if (rem.svc) sendRemote(R_SETVOL, v); else spotifyVolume(v); } remVol = v; } else { cfg.volume = v; applyVolume(); } dirty = true;
 }
 static void dragMove() {
-    if (drag == 3) setVol((int)std::lround((mxp - volX0) / (volX1 - volX0) * 100));
+    if (drag == 3) setVol((int)std::lround((volY1 - myp) / (volY1 - volY0) * 100));
     if (drag == 1) { seekTo = std::clamp(mxp / W, 0.f, 1.f) * duration(); dirty = true; }
     if (drag == 2) {
         float h = barH(); scrollTo = std::clamp((myp - topY() - h / 2) / (viewH() - h), 0.f, 1.f) * maxScroll(); scroll = scrollTo; dirty = true;
@@ -1185,7 +1184,7 @@ static void onRemote(Remote* r) {
         else if (now() - shufAt > 1.5) { shufAt = 0; flash = rem.shuffle ? L"Spotify låser shuffle på for denne listen" : L"Spotify tillater ikke shuffle her"; flashUntil = now() + 3.5; dirty = true; }
     }
     if (!cfg.spotify) noRemote(); else if (news) askQueue(true);
-    if (swap) { buildSpotify(); if (rs) sendRemote(R_GETVOL); if (dopen) showCurrent(); }
+    if (swap) { buildSpotify(); remVol = -1; volAsked = -9; if (dopen) showCurrent(); }
     if (!rem.present && (sState || !srows.empty())) { if (sCur.played) sPlayed.push_back(sCur); sCur = {}; sNext.clear(); sState = 0; buildSpotify(); }
     if (rem.playing && (!was || swap)) { if (playing) setPlaying(false); setSource(true); } // Spotify startet: vis den
     else if (!rem.present) setSource(false);
@@ -1218,7 +1217,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSEWHEEL: {
         POINT p{ GET_X_LPARAM(l), GET_Y_LPARAM(l) }; ScreenToClient(h, &p); float d = GET_WHEEL_DELTA_WPARAM(w) / 120.f;
         if (dopen && p.y / scale_ < LH) { if (tab == 0) { scrollTo = std::clamp(scrollTo - d * ROW * 3, 0.f, maxScroll()); dirty = true; } }
-        else if (rs) sendRemote(R_VOLUME, d * 4);
+        else if (rs && rem.svc) sendRemote(R_VOLUME, d * 4);
+        else if (rs) { if (remVol < 0) volAsked = -9; else { setVol(remVol + (int)std::lround(d * 4)); flash = L"Spotify-volum " + std::to_wstring(remVol) + L" %"; flashUntil = now() + 1.2; } }
         else { cfg.volume = std::clamp(cfg.volume + (int)std::lround(d * 4), 0, 100); applyVolume(); flash = L"Volum " + std::to_wstring(cfg.volume) + L" %"; flashUntil = now() + 1.2; dirty = true; }
         return 0;
     }
@@ -1257,7 +1257,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_REMOTE: onRemote((Remote*)l); return 0;
     case WM_QUEUE: onQueue((QueueMsg*)l); return 0;
     case WM_JUMPED: askQueue(true); flash = w ? wstring() : rem.svc ? wstring(L"Åpne TIDAL-vinduet og prøv igjen") : L"Spotify kunne ikke bytte til låten"; flashUntil = now() + (w ? 0 : 2.5); if (w) scrollTo = std::clamp(sNowY, 0.f, maxScroll()); dirty = true; return 0;
-    case WM_REMVOL: if (drag != 3) remVol = (int)w; dirty = true; if (l) return 0; flash = (int)w < 0 ? wstring(L"Fant ikke lyden fra ") + svcName() : svcName() + wstring(L"-volum ") + std::to_wstring((int)w) + L" %"; flashUntil = now() + 1.2; dirty = true; return 0;
+    case WM_REMVOL: if (drag != 3 && !(l && now() - volSet < 2 && (int)w >= 0) && ((int)w < 0 || remVol < 0 || std::abs((int)w - remVol) > (l ? 1 : 0))) remVol = (int)w; dirty = true; if (l) return 0; flash = (int)w < 0 ? wstring(L"Fant ikke lyden fra ") + svcName() : svcName() + wstring(L"-volum ") + std::to_wstring((int)w) + L" %"; flashUntil = now() + 1.2; dirty = true; return 0;
     case WM_DPICHANGED: case WM_DISPLAYCHANGE: layout(); return 0;
     case WM_SETTINGCHANGE: if (w == SPI_SETWORKAREA) layout(); return 0;
     case WM_CLOSE: DestroyWindow(h); return 0;
@@ -1288,7 +1288,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     WNDCLASSEXW wc{ sizeof wc }; wc.lpfnWndProc = proc; wc.hInstance = inst; wc.lpszClassName = kClass; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassExW(&wc);
     hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"Strek", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
     initGfx(); layout(); pickAccent(); setKeys(cfg.keys);
-    renabled = cfg.spotify; std::thread th(worker), rth(remoteWorker); HANDLE qth = CreateThread(nullptr, 0, queueWorker, nullptr, 0, nullptr); rescan();
+    renabled = cfg.spotify; std::thread th(worker), rth(remoteWorker); HANDLE qth = CreateThread(nullptr, 0, queueWorker, nullptr, 0, nullptr); if (HANDLE vth = CreateThread(nullptr, 0, volumeWorker, nullptr, 0, nullptr)) CloseHandle(vth); rescan();
     lastT = now(); panelOpen = true; holdUntil = now() + 3; // vis kort ved oppstart, så man ser hvor den er
     render(); ShowWindow(hwnd, SW_SHOWNOACTIVATE); setTick();
 

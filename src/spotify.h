@@ -60,7 +60,7 @@ struct Remote {
     wstring title, artist; double pos = 0, len = 0, at = 0; // posisjon målt ved tidspunktet "at"
     bool newCover = false; Image cover;
 };
-enum { R_TOGGLE, R_PAUSE, R_NEXT, R_PREV, R_SHUFFLE, R_REPEAT, R_SEEK, R_VOLUME, R_PLAY, R_SETVOL, R_GETVOL, R_SOURCE };
+enum { R_TOGGLE, R_PAUSE, R_NEXT, R_PREV, R_SHUFFLE, R_REPEAT, R_SEEK, R_VOLUME, R_PLAY, R_SETVOL, R_GETVOL, R_SOURCE, R_MIXFULL };
 struct RemoteCmd { int id; double v; };
 static std::mutex rmx; static std::condition_variable rcv; static std::deque<RemoteCmd> rcmds; static bool rquit = false, renabled = true;
 static void sendRemote(int id, double v = 0) { { std::lock_guard<std::mutex> l(rmx); rcmds.push_back({ id, v }); } rcv.notify_one(); }
@@ -84,7 +84,7 @@ static Image remoteCover(smtc::Props* p) {
     return im;
 }
 // Volumet til Spotify eller TIDAL i Windows' lydmikser.
-static void remoteVolume(int svc, int id, double val) { // R_VOLUME endrer, R_SETVOL setter, R_GETVOL leser
+static void remoteVolume(int svc, int id, double val, bool silent = false) { // R_VOLUME endrer, R_SETVOL setter, R_GETVOL leser
     IMMDeviceEnumerator* en = nullptr; IMMDevice* dev = nullptr; IAudioSessionManager2* mg = nullptr; IAudioSessionEnumerator* list = nullptr; int shown = -1, n = 0;
     if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) && SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eMultimedia, &dev))
         && SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mg)) && SUCCEEDED(mg->GetSessionEnumerator(&list)) && SUCCEEDED(list->GetCount(&n)))
@@ -100,7 +100,7 @@ static void remoteVolume(int svc, int id, double val) { // R_VOLUME endrer, R_SE
             release(v); release(c2); release(c);
         }
     release(list); release(mg); release(dev); release(en);
-    PostMessage(hwnd, WM_REMVOL, (WPARAM)shown, id != R_VOLUME);
+    if (!silent) PostMessage(hwnd, WM_REMVOL, (WPARAM)shown, id != R_VOLUME);
 }
 
 static void remoteWorker() {
@@ -143,6 +143,7 @@ static void remoteWorker() {
         for (size_t i = 0; i < cmds.size(); i++) {
             auto& c = cmds[i];
             if (c.id == R_SETVOL && i + 1 < cmds.size() && cmds[i + 1].id == R_SETVOL) continue; // bare siste stilling teller når slideren dras
+            if (c.id == R_MIXFULL) { remoteVolume(0, R_SETVOL, 100, true); continue; }
             if (c.id == R_VOLUME || c.id == R_SETVOL || c.id == R_GETVOL) { remoteVolume(pick, c.id, c.v); continue; }
             if (!ss || c.id == R_SOURCE) continue;
             Op* op = nullptr; boolean ok; HRESULT hr = E_FAIL;

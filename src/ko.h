@@ -106,6 +106,25 @@ static bool jumpTo(const QItem& t) { // uten uid = tidligere spilt, må legges i
 }
 static DWORD WINAPI jumpThread(void* p) { auto* q = (QItem*)p; bool ok = jumpTo(*q); if (!ok || q->raw < 0) PostMessage(hwnd, WM_JUMPED, ok, 0); delete q; return 0; } // egen tråd, så coverhenting ikke forsinker
 
+// Spotifys eget volum (samme som slideren inne i Spotify). Hvert kall tar ca. 0,2 s, så bare den siste stillingen sendes.
+static std::mutex vmx; static std::condition_variable vcv; static int vWant = -1; static bool vRead = false;
+static void spotifyVolume(int v) { { std::lock_guard<std::mutex> l(vmx); if (v >= 0) vWant = v; else vRead = true; } vcv.notify_one(); } // -1 = les
+static DWORD WINAPI volumeWorker(void*) {
+    bool mixer = false;
+    for (;;) {
+        int v; { std::unique_lock<std::mutex> l(vmx); vcv.wait(l, [] { return vWant >= 0 || vRead; }); v = vWant; vWant = -1; vRead = false; }
+        std::string s; wchar_t b[32];
+        if (v >= 0) {
+            if (!mixer) { mixer = true; sendRemote(R_MIXFULL); } // eldre utgaver av Strek senket Spotify i Windows-mikseren
+            swprintf(b, 32, L"volume %d.%02d", v / 100, v % 100); if (!runCli(b, s)) PostMessage(hwnd, WM_REMVOL, (WPARAM)-1, 1);
+        } else if (runCli(L"devices list", s)) {
+            size_t a = s.find("\"is_active\":true"), n = a == std::string::npos ? a : s.rfind("\"volume\":", a);
+            { std::lock_guard<std::mutex> l(vmx); if (vWant >= 0) continue; } // brukeren drar allerede videre
+            if (n != std::string::npos) PostMessage(hwnd, WM_REMVOL, (WPARAM)std::clamp(atoi(s.c_str() + n + 9), 0, 100), 1);
+        } else PostMessage(hwnd, WM_REMVOL, (WPARAM)-1, 1);
+    }
+}
+
 static DWORD WINAPI queueWorker(void*) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::unordered_map<wstring, wstring> urls; wstring context; double again = 0;
