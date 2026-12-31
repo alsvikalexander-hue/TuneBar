@@ -100,7 +100,7 @@ struct Meta { wstring path, title, artist, date; std::string key; };
 struct Config {
     wstring folder, last;
     double pos = 0;
-    int volume = 60;
+    int volume = 50;
     bool shuffle = false; int repeat = 1; // 0 av, 1 alle, 2 en
     bool coverBg = true, drift = true, always = false, keys = true;
     int align = 0; // 0 midt, 1 venstre, 2 høyre
@@ -109,7 +109,7 @@ struct Config {
 } cfg;
 
 #include "lang.h"
-enum { WM_SCAN = WM_APP + 1, WM_COVER, WM_THUMB, WM_META, WM_ENDED, WM_WAKE, WM_REMOTE, WM_REMVOL, WM_QUEUE, WM_JUMPED };
+enum { WM_SCAN = WM_APP + 1, WM_COVER, WM_THUMB, WM_META, WM_ENDED, WM_WAKE, WM_REMOTE, WM_REMVOL, WM_QUEUE, WM_JUMPED, WM_LISTS };
 #ifdef TUNEBAR_TEST
 #define NAVN L"TuneBarTest"
 #define GAMMEL L"StrekTest"
@@ -463,6 +463,8 @@ static void post(Job j) {
 // ---------------------------------------------------------------- tilstand
 static vector<Track> tracks; static vector<int> view; // view = treff i søk
 static vector<int> order; static int opos = -1;       // avspillingsrekkefølge
+static std::unordered_map<wstring, int> pathIx; static std::deque<wstring> oQueue; static vector<wstring> oPlayed; // egen musikk: låter lagt i kø, og spilt i denne økten
+static bool fromQ = false, heard = false; static int anchorT = -1; // fromQ = låten kom fra køen, så plassen i rekkefølgen (opos) står stille
 static int cur = -1; static HSTREAM stream; static double length_ = 0; static bool playing = false;
 static Remote rem; static bool rs = false; static Image coverLocal, coverRemote; // rs = spilleren viser og styrer Spotify
 static vector<QItem> sPlayed, sNext; static QItem sCur; static vector<QItem> sOther[2], tRows; static int tShuf = -1, tRep = -1; static std::unordered_map<wstring, Image> tImg; // TIDAL: kø lest fra vinduet, og cover for spilte låter
@@ -470,16 +472,19 @@ static const wchar_t* svcName() { return rem.svc ? L"TIDAL" : L"Spotify"; }
 static void noRemote() { int k = rem.svc; rem = {}; rem.svc = k; }
 static QItem tidalItem(const wstring& t, const wstring& a) { QItem q; q.uri = L"tidal:" + t + L"\t" + a; q.name = t; q.artist = a; return q; }
 static wstring sContext; static int sState = 0; static double askedAt = 0; // Spotify: økt og kø (sState 1 = lest, 2 = feilet, 3 = mangler)
-struct SRow { int type; float y, h; const QItem* q; wstring head; }; static vector<SRow> srows; static double jumpAt = -9, queueAt = -9, songAt = -9, shufAt = 0; static bool shufWant = false;
+struct SRow { int type; float y, h; const QItem* q; wstring head; int t = -1, n = 0; }; static vector<SRow> srows; static double jumpAt = -9, queueAt = -9, songAt = -9, shufAt = 0; static bool shufWant = false;
 static int remVol = -1; static float volY0 = 0, volY1 = 1; static double volAsked = -9, volSet = -9; // egen musikk bruker cfg.volume
-static float sNowY = 0; // type 0 overskrift, 1 spilt, 2 nå, 3 kommer
+static float sNowY = 0; // type 0 overskrift, 1 spilt, 2 nå, 3 kommer, 4 egen kø, 5 spilleliste, 6 egen rekkefølge. t = egen låt, n = plass
+static vector<QItem> sLists[2]; static int lState[2] = {}; static double listAt = -99; // spillelister: 0 leser, 1 lest, 2 feilet
 static wstring pending; // fil som skal åpnes når mappen er lest
 static bool scanned = false; static u64 folderTime = 0;
 static int coverGen = 0; static Image cover; static D2D1_COLOR_F accent{ 1, 1, 1, 1 };
 static std::mt19937 rng{ std::random_device{}() };
 
 static float scale_ = 1; static RECT work;
-static float pv = 0, dv = 0; static bool panelOpen = false, dopen = false; static int tab = 0;
+static float pv = 0, dv = 0; static bool panelOpen = false, dopen = false; static int tabs[2] = { 1, 0 }; static bool setOpen = false; // sist brukte fane for egen musikk og for Spotify/TIDAL
+enum { TAB_QUEUE, TAB_LIST, TAB_SET }; static int curTab() { return setOpen ? TAB_SET : tabs[rs]; }
+static bool ownList() { return !rs && tabs[0] == TAB_LIST; }
 static float scroll = 0, scrollTo = 0; static int sel = -1; static wstring query;
 static bool dirty = true, panelDirty = false, hiddenFs = false, dialog = false;
 static double leftAt = 0, holdUntil = 0, flashUntil = 0; static wstring flash;
@@ -487,7 +492,7 @@ static float mxp = -1, myp = -1; static bool mouseIn = false; static int drag = 
 static double driftT = 0, lastT = 0; static float marquee = 0; static int lastPx = -1; static HWND prevFg;
 static UINT tickMs = 0;
 
-enum { H_NONE, H_SHUF, H_PREV, H_PLAY, H_NEXT, H_REP, H_GEAR, H_SEEK, H_TITLE, H_TAB0, H_TAB1, H_SEARCH, H_SORT, H_SOURCE, H_ROW, H_SROW, H_VSLIDE, H_SCROLL, H_SET };
+enum { H_NONE, H_SHUF, H_PREV, H_PLAY, H_NEXT, H_REP, H_GEAR, H_SEEK, H_TITLE, H_TAB, H_ADD, H_DEL, H_SEARCH, H_SORT, H_SOURCE, H_ROW, H_SROW, H_VSLIDE, H_SCROLL, H_SET };
 struct Hit { int id; D2D1_RECT_F r; int arg; };
 static vector<Hit> hits; static Hit hotHit{ H_NONE, {}, 0 };
 
@@ -498,7 +503,7 @@ static float ease(float t) { t = 1 - t; return 1 - t * t * t; }
 static void saveCfg() {
     if (cur >= 0 && !tracks[cur].ext) { cfg.last = tracks[cur].path; cfg.pos = stream ? BASS_ChannelBytes2Seconds(stream, BASS_ChannelGetPosition(stream, BASS_POS_BYTE)) : 0; }
     char b[512];
-    snprintf(b, sizeof b, "posisjon=%.1f\nvolum=%d\nshuffle=%d\ngjenta=%d\ncoverbakgrunn=%d\nbevegelse=%d\nalltidsynlig=%d\nmedietaster=%d\nplassering=%d\nsortering=%d\nsynkende=%d\nspotify=%d\n",
+    snprintf(b, sizeof b, "posisjon=%.1f\nlyd=%d\nshuffle=%d\ngjenta=%d\ncoverbakgrunn=%d\nbevegelse=%d\nalltidsynlig=%d\nmedietaster=%d\nplassering=%d\nsortering=%d\nsynkende=%d\nspotify=%d\n",
         cfg.pos, cfg.volume, cfg.shuffle, cfg.repeat, cfg.coverBg, cfg.drift, cfg.always, cfg.keys, cfg.align, cfg.sort, cfg.desc, cfg.spotify);
     writeFile(dir + L"tunebar.ini", "sprak=" + utf8(kLang[lang_].code) + "\nmappe=" + utf8(cfg.folder) + "\nsiste=" + utf8(cfg.last) + "\n" + b);
 }
@@ -514,7 +519,8 @@ static void loadCfg() {
         std::string k = l.substr(0, q), v = l.substr(q + 1); int n = atoi(v.c_str());
         if (k == "sprak") { for (int i = 0; i < kLangs; i++) if (wide(v.c_str()) == kLang[i].code) lang_ = i; }
         else if (k == "mappe") cfg.folder = wide(v.c_str()); else if (k == "siste") cfg.last = wide(v.c_str());
-        else if (k == "posisjon") cfg.pos = atof(v.c_str()); else if (k == "volum") cfg.volume = std::clamp(n, 0, 100);
+        else if (k == "posisjon") cfg.pos = atof(v.c_str()); else if (k == "lyd") cfg.volume = std::clamp(n, 0, 100);
+        else if (k == "volum") { n = std::clamp(n, 0, 100); cfg.volume = n ? std::max(1, (int)std::lround(n * n / 100.)) : 0; } // eldre utgaver brukte en annen kurve; lydstyrken blir den samme
         else if (k == "shuffle") cfg.shuffle = n; else if (k == "gjenta") cfg.repeat = std::clamp(n, 0, 2);
         else if (k == "coverbakgrunn") cfg.coverBg = n; else if (k == "bevegelse") cfg.drift = n;
         else if (k == "alltidsynlig") cfg.always = n; else if (k == "medietaster") cfg.keys = n;
@@ -568,31 +574,32 @@ static double localPos() { return stream ? BASS_ChannelBytes2Seconds(stream, BAS
 static double position() { return rs ? std::min(rem.len, rem.pos + (rem.playing ? now() - rem.at : 0)) : localPos(); }
 static double duration() { return rs ? rem.len : length_; }
 static bool active() { return rs ? rem.playing : playing; }
-static void showCurrent();
+static void showCurrent(); static void buildSpotify(); static void askLists();
 static double ownUntil = 0;
 static void setSource(bool spotify) {
     if (rs == spotify) return;
     rs = spotify; marquee = 0; drag = 0; cover = rs ? coverRemote : coverLocal; makeCoverBitmaps(); pickAccent(); dirty = true;
-    if (dopen) showCurrent();
-    if (rs) { askQueue(true); volAsked = -9; }
+    buildSpotify(); if (dopen) showCurrent();
+    if (rs) { askQueue(true); volAsked = -9; if (dopen && curTab() == TAB_LIST) askLists(); }
 }
 static void setTick() {
     UINT ms = pv > 0 || panelOpen ? (cfg.drift && cfg.coverBg && active() && !cover.px.empty() && pv > 0 ? 33 : 100) : 500;
     if (ms != tickMs) { tickMs = ms; SetTimer(hwnd, 1, ms, nullptr); }
 }
-static void applyVolume() { if (stream) { float v = cfg.volume / 100.f; BASS_ChannelSetAttribute(stream, BASS_ATTRIB_VOL, v * v); } }
+static void applyVolume() { if (stream) { BASS_ChannelSetAttribute(stream, BASS_ATTRIB_VOL, cfg.volume / 100.f); } }
 static void CALLBACK onEnd(HSYNC, DWORD ch, DWORD, void*) { PostMessage(hwnd, WM_ENDED, ch, 0); }
 
 static void setPlaying(bool p) {
     if (!stream) p = false;
     if (p) { if (rem.playing) sendRemote(R_PAUSE); setSource(false); } // aldri to kilder samtidig
-    if (p) { BASS_Start(); BASS_ChannelPlay(stream, FALSE); }
+    if (p) { heard = true; BASS_Start(); BASS_ChannelPlay(stream, FALSE); }
     else if (stream) { BASS_ChannelPause(stream); BASS_Pause(); } // stopper også lydenheten, så CPU går til null
     playing = p; dirty = true; setTick();
 }
 static bool load(int i, bool start, double pos = 0) {
     if (stream) { BASS_StreamFree(stream); stream = 0; }
-    cur = i; length_ = 0; marquee = 0; dirty = true;
+    if (heard && cur >= 0 && cur < (int)tracks.size() && cur != i) { oPlayed.push_back(tracks[cur].path); if (oPlayed.size() > 200) oPlayed.erase(oPlayed.begin()); }
+    heard = false; cur = i; length_ = 0; marquee = 0; dirty = true;
     stream = BASS_StreamCreateFile(FALSE, tracks[i].path.c_str(), 0, 0, BASS_UNICODE);
     if (!stream) { playing = false; return false; }
     length_ = BASS_ChannelBytes2Seconds(stream, BASS_ChannelGetLength(stream, BASS_POS_BYTE));
@@ -600,17 +607,19 @@ static bool load(int i, bool start, double pos = 0) {
     applyVolume();
     if (pos > 0 && pos < length_ - 2) BASS_ChannelSetPosition(stream, BASS_ChannelSeconds2Bytes(stream, pos), BASS_POS_BYTE);
     post({ 1, ++coverGen, tracks[i].path, 0 });
-    setPlaying(start);
+    setPlaying(start); if (!rs && tabs[0] == TAB_QUEUE) { buildSpotify(); if (dopen) showCurrent(); }
     return true;
 }
+static void keepAnchor() { anchorT = fromQ && opos >= 0 && opos < (int)order.size() ? order[opos] : -1; }
 static void buildOrder() {
     order.resize(tracks.size());
     for (size_t i = 0; i < order.size(); i++) order[i] = (int)i;
+    int c = anchorT >= 0 ? anchorT : cur; anchorT = -1;
     if (cfg.shuffle) {
         std::shuffle(order.begin(), order.end(), rng);
-        if (cur >= 0) std::iter_swap(order.begin(), std::find(order.begin(), order.end(), cur));
-        opos = cur >= 0 ? 0 : -1;
-    } else opos = cur;
+        if (c >= 0) std::iter_swap(order.begin(), std::find(order.begin(), order.end(), c));
+        opos = c >= 0 ? 0 : -1;
+    } else opos = c;
 }
 static void step(int d, bool automatic) {
     if (tracks.empty()) return;
@@ -618,8 +627,12 @@ static void step(int d, bool automatic) {
         BASS_ChannelSetPosition(stream, 0, BASS_POS_BYTE); dirty = true; return;
     }
     bool start = playing || automatic;
+    while (d > 0 && !oQueue.empty()) { // køen går foran resten av mappen
+        auto it = pathIx.find(oQueue.front()); oQueue.pop_front();
+        if (it != pathIx.end()) { fromQ = true; if (load(it->second, start)) { saveCfg(); return; } }
+    }
     for (int tries = 0; tries < 20; tries++) { // hopper over filer som ikke kan åpnes
-        int n = opos + d;
+        int n = d < 0 && fromQ && opos >= 0 ? opos : opos + d; // forrige fra en kølåt = tilbake til mappen
         if (n >= (int)order.size()) {
             if (automatic && cfg.repeat == 0) { setPlaying(false); if (stream) BASS_ChannelSetPosition(stream, 0, BASS_POS_BYTE); return; }
             if (cfg.shuffle) {
@@ -629,7 +642,7 @@ static void step(int d, bool automatic) {
             n = 0;
         }
         if (n < 0) n = (int)order.size() - 1;
-        opos = n;
+        opos = n; fromQ = false;
         if (load(order[n], start)) { saveCfg(); return; }
     }
     flash = tx(TX_NO_PLAYABLE); flashUntil = now() + 3;
@@ -642,8 +655,11 @@ static void playTrack(int i) {
             order.insert(order.begin() + ++opos, i);
         }
     } else opos = i;
-    if (load(i, true)) saveCfg();
+    fromQ = false; if (load(i, true)) saveCfg();
     else { flash = tx(TX_CANT_PLAY); flashUntil = now() + 3; }
+}
+static void playAside(int i) { // spiller en låt uten å miste plassen i mappen
+    fromQ = true; if (load(i, true)) saveCfg(); else { flash = tx(TX_CANT_PLAY); flashUntil = now() + 3; }
 }
 static void toggle() {
     if (!stream) step(1, true); else setPlaying(!playing);
@@ -653,14 +669,26 @@ static void uiToggle() { if (rs) sendRemote(R_TOGGLE); else toggle(); }
 static void uiStep(int d) { if (rs) sendRemote(d > 0 ? R_NEXT : R_PREV); else step(d, false); }
 
 // ---------------------------------------------------------------- liste
-static float topY() { return rs ? HEAD : TOP; }
+static float topY() { return ownList() ? TOP : HEAD; }
 static float viewH() { return LH - topY(); }
-static float contentH() { return rs ? (srows.empty() ? 0 : srows.back().y + srows.back().h + 6) : view.size() * ROW; }
+static float contentH() { return !ownList() ? (srows.empty() ? 0 : srows.back().y + srows.back().h + 6) : view.size() * ROW; }
 static float maxScroll() { return std::max(0.f, contentH() - viewH()); }
 static float barH() { return std::max(24.f, viewH() * viewH() / std::max(1.f, contentH())); }
 // Som i Spotify: spilt i denne økten, spilles nå, lagt i kø, og resten av spillelisten.
 static void buildSpotify() {
     srows.clear(); float y = 0; sNowY = 0;
+    if (!rs) { // egen musikk: spilt, nå, lagt i kø, og det som kommer i mappen
+        auto head = [&](wstring t) { srows.push_back({ 0, y, 26, nullptr, t }); y += 26; };
+        auto row = [&](int type, int t, int n) { srows.push_back({ type, y, ROW, nullptr, L"", t, n }); y += ROW; };
+        auto at = [](const wstring& p) { auto it = pathIx.find(p); return it == pathIx.end() || it->second >= (int)tracks.size() ? -1 : it->second; };
+        bool h = false; for (auto& p : oPlayed) if (int t = at(p); t >= 0) { if (!h) head(tx(TX_PLAYED)); h = true; row(1, t, 0); } if (h) sNowY = y - ROW;
+        if (cur >= 0 && cur < (int)tracks.size()) { head(tx(TX_NOW)); row(2, cur, 0); }
+        h = false; for (size_t k = 0; k < oQueue.size(); k++) if (int t = at(oQueue[k]); t >= 0) { if (!h) head(tx(TX_NEXT_QUEUE)); h = true; row(4, t, (int)k); }
+        int n = (int)order.size(), left = std::min(100, cfg.shuffle || cfg.repeat == 0 ? n - 1 - opos : n - 1); h = false;
+        for (int k = 1; k <= left; k++) { int p = (opos + k) % n; if (order[p] >= (int)tracks.size()) continue; if (!h) head(tx(TX_NEXT_FROM, PathFindFileNameW(cfg.folder.c_str()))); h = true; row(6, order[p], p); }
+        return;
+    }
+    if (tabs[1] == TAB_LIST) { for (auto& q : sLists[rem.svc]) { srows.push_back({ 5, y, ROW, &q, L"" }); y += ROW; } return; }
     auto head = [&](wstring t) { srows.push_back({ 0, y, 26, nullptr, t }); y += 26; };
     auto row = [&](int type, const QItem& q) { srows.push_back({ type, y, ROW, &q, L"" }); y += ROW; };
     if (!sPlayed.empty()) { head(tx(TX_PLAYED)); for (auto& q : sPlayed) row(1, q); sNowY = y - ROW; } // siste spilte skimtes over
@@ -671,6 +699,7 @@ static void buildSpotify() {
     }
     if (rem.svc == 1 && sNext.empty()) head(tx(TX_TIDAL_HINT));
 }
+static void askLists() { listAt = now(); if (rem.svc) tidalCmd({ T_LISTS }); else askSpotifyLists(); }
 static void filter() {
     view.clear(); vector<wstring> words; wstring q = lower(query); size_t a = 0;
     while (a < q.size()) { size_t b = q.find(L' ', a); if (b == wstring::npos) b = q.size(); if (b > a) words.push_back(q.substr(a, b - a)); a = b + 1; }
@@ -686,12 +715,12 @@ static void filter() {
     dirty = true;
 }
 static void showCurrent() {
-    if (rs) { scroll = scrollTo = std::clamp(sNowY, 0.f, maxScroll()); return; }
+    if (!ownList()) { scroll = scrollTo = std::clamp(sNowY, 0.f, maxScroll()); return; }
     auto it = std::find(view.begin(), view.end(), cur);
     if (it != view.end()) scroll = scrollTo = std::clamp((it - view.begin()) * ROW - viewH() / 2 + ROW / 2, 0.f, maxScroll());
 }
 static void resort() {
-    int n = (int)tracks.size(); vector<int> ix(n), to(n); for (int i = 0; i < n; i++) ix[i] = i;
+    keepAnchor(); int n = (int)tracks.size(); vector<int> ix(n), to(n); for (int i = 0; i < n; i++) ix[i] = i;
     std::sort(ix.begin(), ix.end(), [](int x, int y) {
         const Track &a = tracks[x], &b = tracks[y]; int c = 0;
         if (cfg.sort == 1) c = a.mt < b.mt ? -1 : a.mt > b.mt;
@@ -701,9 +730,10 @@ static void resort() {
         c = a.key.compare(b.key); return c ? c < 0 : a.path < b.path;
     });
     vector<Track> t(n); for (int i = 0; i < n; i++) { to[ix[i]] = i; t[i] = std::move(tracks[ix[i]]); }
-    tracks.swap(t); if (cur >= 0) cur = to[cur];
+    tracks.swap(t); if (cur >= 0) cur = to[cur]; if (anchorT >= 0) anchorT = to[anchorT];
+    pathIx.clear(); for (int i = 0; i < n; i++) pathIx[tracks[i].path] = i;
     if (cfg.shuffle) for (int& o : order) o = to[o]; else buildOrder(); // en påbegynt shuffle-runde beholdes
-    sel = -1; filter();
+    anchorT = -1; sel = -1; filter(); if (!rs) buildSpotify();
 }
 static void openFile(const wstring& p) {
     int i = -1; for (int k = 0; k < (int)tracks.size(); k++) if (!_wcsicmp(tracks[k].path.c_str(), p.c_str())) { i = k; break; }
@@ -728,7 +758,7 @@ static void setDrawer(bool on) {
     if (on) {
         if (folderStamp() != folderTime) rescan();
         if (rs) askQueue(false);
-        query.clear(); sel = -1; filter(); showCurrent();
+        query.clear(); sel = -1; buildSpotify(); filter(); showCurrent(); if (rs && curTab() == TAB_LIST) askLists();
         prevFg = GetForegroundWindow(); SetForegroundWindow(hwnd); SetFocus(hwnd);
     } else if (GetForegroundWindow() == hwnd && prevFg && IsWindow(prevFg)) SetForegroundWindow(prevFg);
 }
@@ -901,13 +931,16 @@ static void drawList() {
     for (int i = a; i < b; i++) {
         const Track& t = tracks[view[i]]; float y = top + i * ROW - scroll; D2D1_RECT_F r{ 6, y, W - 12, y + ROW };
         D2D1_RECT_F hr{ 6, std::max(y, top), W - 12, std::min(y + ROW, LH) };
-        bool on = view[i] == cur; if (hit(H_ROW, hr, view[i]) || i == sel) fill(r, white(0.09f), 6);
+        bool on = view[i] == cur, o = hit(H_ROW, hr, view[i]); if (o || i == sel) fill(r, white(0.09f), 6);
         u64 key = hashKey(t.path, t.mt); auto it = thumbs.find(key); D2D1_RECT_F c{ 12, y + 4, 40, y + 32 };
         if (it != thumbs.end()) it->second.used = frame; else need.push_back({ 2, 0, t.path, t.mt });
         if (it != thumbs.end() && it->second.b) rt->DrawBitmap(it->second.b, c, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         else { fill(c, white(0.07f), 3); if (it != thumbs.end()) text(L"\uE8D6", fIconS, c, white(0.4f)); }
         float right = W - 18;
-        if (cfg.sort) {
+        D2D1_RECT_F p{ W - 40, y + 6, W - 16, y + 30 }; bool po = hit(H_ADD, { p.left - 4, std::max(y, top), W - 12, std::min(y + ROW, LH) }, view[i]);
+        if (o) { // legg i kø
+            if (po) fill(p, white(0.14f), 5); text(L"\uE710", fIconS, p, white(po ? 1 : 0.7f)); right = W - 44;
+        } else if (cfg.sort) {
             wstring d = t.date;
             if (cfg.sort == 1) { FILETIME ft{ (DWORD)t.mt, (DWORD)(t.mt >> 32) }; SYSTEMTIME u, st; FileTimeToSystemTime(&ft, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &st); wchar_t q[16]; swprintf(q, 16, L"%04d-%02d-%02d", st.wYear, st.wMonth, st.wDay); d = q; }
             if (d.size() == 10) d = d.substr(8, 2) + L"." + d.substr(5, 2) + L"." + d.substr(0, 4);
@@ -930,22 +963,38 @@ static void drawBar() {
 }
 static void drawSpotify() {
     float top = topY(); D2D1_RECT_F area{ 0, top, W, LH };
+    int lt = curTab();
+    if (srows.empty() && !rs) { text(tx(TX_EMPTY), fSub, { 0, top, W, top + 60 }, white(0.6f)); return; }
+    if (srows.empty() && lt == TAB_LIST) { text(tx(lState[rem.svc] == 0 ? TX_L_READING : rem.svc ? TX_L_TIDAL : lState[0] == 2 ? TX_UPDATE_SPOTIFY : TX_L_NONE), fSub, { 0, top, W, top + 60 }, white(0.6f)); return; }
     if (srows.empty()) { text(sState == 3 ? tx(TX_UPDATE_SPOTIFY) : sState == 2 ? tx(TX_QUEUE_FAIL) : sState == 1 ? tx(TX_QUEUE_EMPTY) : tx(TX_QUEUE_READING), fSub, { 0, top, W, top + 60 }, white(0.6f)); return; }
-    rt->PushAxisAlignedClip(area, D2D1_ANTIALIAS_MODE_ALIASED); vector<wstring> need;
+    rt->PushAxisAlignedClip(area, D2D1_ANTIALIAS_MODE_ALIASED); vector<wstring> need; vector<Job> jneed;
     for (auto& s : srows) {
         float y = top + s.y - scroll; if (y + s.h < top || y > LH) continue;
         if (s.type == 0) { text(s.head, fRowSub, { 12, y + 6, W - 18, y + s.h }, white(0.55f)); continue; }
         bool o = hit(H_SROW, { 6, std::max(y, top), W - 12, std::min(y + ROW, LH) }, (int)(&s - srows.data()));
         if (o || s.type == 2) fill({ 6, y, W - 12, y + ROW }, white(o ? 0.11f : 0.07f), 6);
-        u64 key = songKey(*s.q); auto it = thumbs.find(key); D2D1_RECT_F c{ 12, y + 4, 40, y + 32 }; float a = s.type == 1 ? 0.6f : 1;
-        if (it == thumbs.end() && !s.q->uri.compare(0, 6, L"tidal:")) { auto im = tImg.find(s.q->uri); if (im != tImg.end()) it = thumbs.insert_or_assign(key, Thumb{ bitmap(im->second), frame }).first; }
+        const Track* tk = s.t >= 0 ? &tracks[s.t] : nullptr; bool now_ = s.type == 2 || (s.type == 5 && !rem.svc && !sContext.empty() && s.q->name == sContext);
+        u64 key = tk ? hashKey(tk->path, tk->mt) : songKey(*s.q); auto it = thumbs.find(key); D2D1_RECT_F c{ 12, y + 4, 40, y + 32 }; float a = s.type == 1 ? 0.6f : 1;
+        if (tk) { if (it == thumbs.end()) jneed.push_back({ 2, 0, tk->path, tk->mt }); }
+        else if (s.type == 5 && rem.svc) {}
+        else if (it == thumbs.end() && !s.q->uri.compare(0, 6, L"tidal:")) { auto im = tImg.find(s.q->uri); if (im != tImg.end()) it = thumbs.insert_or_assign(key, Thumb{ bitmap(im->second), frame }).first; }
         else if (it == thumbs.end()) need.push_back(s.q->uri);
         if (it != thumbs.end()) it->second.used = frame;
         if (it != thumbs.end() && it->second.b) rt->DrawBitmap(it->second.b, c, a, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         else { fill(c, white(0.07f), 3); if (it != thumbs.end() || rem.svc) text(L"\uE8D6", fIconS, c, white(0.4f)); }
-        text(s.q->name, fRow, { 50, y + 3, W - 18, y + 20 }, s.type == 2 ? accent : white(0.95f * a)); text(s.q->artist, fRowSub, { 50, y + 18, W - 18, y + 33 }, white(0.6f * a));
+        const wstring &nm = tk ? tk->title : s.q->name, &ar = tk ? tk->artist : s.q->artist; float right = W - 18;
+        if (s.type == 4) { // ta ut av køen
+            D2D1_RECT_F p{ W - 40, y + 6, W - 16, y + 30 }; bool po = hit(H_DEL, { p.left - 4, std::max(y, top), W - 12, std::min(y + ROW, LH) }, s.n);
+            if (o) { if (po) fill(p, white(0.14f), 5); text(L"\uE711", fIconS, p, white(po ? 1 : 0.7f)); right = W - 44; }
+        }
+        if (ar.empty()) text(nm, fRow, { 50, y, right, y + ROW }, now_ ? accent : white(0.95f * a));
+        else { text(nm, fRow, { 50, y + 3, right, y + 20 }, now_ ? accent : white(0.95f * a)); text(ar, fRowSub, { 50, y + 18, right, y + 33 }, white(0.6f * a)); }
     }
-    { std::lock_guard<std::mutex> l(qmx); qneed.swap(need); if (!qneed.empty()) qcv.notify_one(); }
+    if (rs) { std::lock_guard<std::mutex> l(qmx); qneed.swap(need); if (!qneed.empty()) qcv.notify_one(); }
+    else {
+        { std::lock_guard<std::mutex> l(mx); std::erase_if(jobs, [](const Job& x) { return x.type == 2; }); for (auto& j : jneed) if (hashKey(j.path, j.mt) != inflight) jobs.push_back(j); }
+        if (!jneed.empty()) cv.notify_one();
+    }
     drawBar(); rt->PopAxisAlignedClip();
 }
 static void drawSettings() {
@@ -982,12 +1031,13 @@ static void render() {
         if (!part) fill({ 0, 0, W, h }, { 0.085f, 0.085f, 0.095f, 1 });
         if (L > 0.5f && !part) {
             rt->PushAxisAlignedClip({ 0, 0, W, L }, D2D1_ANTIALIAS_MODE_ALIASED);
-            for (int i = 0; i < 2; i++) {
-                D2D1_RECT_F r{ W / 2 - 104 + i * 104, 6, W / 2 + i * 104, 28 }; bool o = hit(i ? H_TAB1 : H_TAB0, r);
+            int tab = curTab();
+            for (int i = 0; i < 3; i++) {
+                D2D1_RECT_F r{ W / 2 - 147 + i * 98, 6, W / 2 - 49 + i * 98, 28 }; bool o = hit(H_TAB, r, i);
                 if (tab == i || o) fill(r, white(tab == i ? 0.12f : 0.06f), 6);
-                text(i ? tx(TX_SETTINGS) : rs ? tx(TX_QUEUE) : tx(TX_PLAYLIST), fCenter, r, white(tab == i ? 1 : 0.65f));
+                text(tx(i == TAB_SET ? TX_SETTINGS : i == TAB_QUEUE ? TX_QUEUE : rs ? TX_PLAYLISTS : TX_PLAYLIST), fCenter, r, white(tab == i ? 1 : 0.65f));
             }
-            if (tab == 0) { if (rs) drawSpotify(); else drawList(); } else drawSettings();
+            if (tab == TAB_SET) drawSettings(); else if (ownList()) drawList(); else drawSpotify();
             rt->PopAxisAlignedClip();
             std::erase_if(hits, [&](Hit& q) { q.r.bottom = std::min(q.r.bottom, L); return q.r.top >= L; });
         }
@@ -1040,7 +1090,8 @@ static void tick() {
         lastFs = t; bool f = !dopen && !dialog && fullscreen();
         if (f != hiddenFs) { hiddenFs = f; ShowWindow(hwnd, f ? SW_HIDE : SW_SHOWNOACTIVATE); if (!f) SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
     }
-    if (rs && dopen && tab == 0 && t - askedAt > 4) { askedAt = t; askQueue(false); } // fanger opp endringer i køen
+    if (rs && dopen && curTab() == TAB_LIST && t - listAt > (lState[rem.svc] == 1 ? 60 : 5)) askLists();
+    if (rs && dopen && curTab() == TAB_QUEUE && t - askedAt > 4) { askedAt = t; askQueue(false); } // fanger opp endringer i køen
     // følger med når volumet endres i appen selv, men bare mens spilleren er synlig
     if (rs && pv > 0 && t - volSet > 2.2 && t - volAsked > (mouseIn || dopen ? 3 : 20)) { volAsked = t; if (rem.svc) sendRemote(R_GETVOL); else spotifyVolume(-1); }
     bool inside = cursorInside();
@@ -1099,7 +1150,21 @@ static void dragMove() {
 }
 static Hit find(float x, float y) { for (auto it = hits.rbegin(); it != hits.rend(); ++it) if (x >= it->r.left && x < it->r.right && y >= it->r.top && y < it->r.bottom) return *it; return { H_NONE, {}, 0 }; }
 static void jumpSpotify(int i) {
-    if (i < 0 || i >= (int)srows.size() || !srows[i].q) return;
+    if (i < 0 || i >= (int)srows.size()) return;
+    if (srows[i].t >= 0) { // egen musikk
+        SRow r = srows[i];
+        if (r.type == 2) { if (!playing) setPlaying(true); }
+        else if (r.type == 6) playTrack(r.t);
+        else { if (r.type == 4 && r.n < (int)oQueue.size()) oQueue.erase(oQueue.begin() + r.n); playAside(r.t); }
+        return;
+    }
+    if (!srows[i].q) return;
+    if (srows[i].type == 5) {
+        if (now() - jumpAt < 2) return;
+        jumpAt = now(); flash = tx(TX_L_START); flashUntil = now() + 3;
+        if (rem.svc) { tidalCmd({ T_LIST, srows[i].q->uri }); return; }
+        auto* copy = new QItem(*srows[i].q); HANDLE t = CreateThread(nullptr, 0, listThread, copy, 0, nullptr); if (t) CloseHandle(t); else delete copy; return;
+    }
     if (srows[i].type == 2) { if (!rem.playing) sendRemote(R_PLAY); return; }
     if (now() - jumpAt < 2) return; // dobbeltklikk skal ikke hoppe to ganger
     if (rem.svc) {
@@ -1118,11 +1183,11 @@ static void click() {
     case H_SHUF:
         if (rs && rem.svc) { tidalCmd({ T_SHUFFLE }); break; }
         if (rs) { if (rem.canShuffle) { shufWant = !rem.shuffle; shufAt = now(); sendRemote(R_SHUFFLE, shufWant); } else { flash = tx(TX_DENIED); flashUntil = now() + 1.5; } break; }
-        cfg.shuffle = !cfg.shuffle; buildOrder(); saveCfg(); flash = cfg.shuffle ? tx(TX_SHUF_ON) : tx(TX_SHUF_OFF); flashUntil = now() + 1.2; break;
+        cfg.shuffle = !cfg.shuffle; keepAnchor(); buildOrder(); buildSpotify(); saveCfg(); flash = cfg.shuffle ? tx(TX_SHUF_ON) : tx(TX_SHUF_OFF); flashUntil = now() + 1.2; break;
     case H_REP:
         if (rs && rem.svc) { tidalCmd({ T_REPEAT }); break; }
         if (rs) { if (rem.canRepeat) sendRemote(R_REPEAT, (rem.repeat + 1) % 3); else { flash = tx(TX_DENIED); flashUntil = now() + 1.5; } break; }
-        cfg.repeat = (cfg.repeat + 1) % 3; saveCfg(); flash = cfg.repeat == 0 ? tx(TX_REP_OFF) : cfg.repeat == 1 ? tx(TX_REP_ALL) : tx(TX_REP_ONE); flashUntil = now() + 1.2; break;
+        cfg.repeat = (cfg.repeat + 1) % 3; saveCfg(); buildSpotify(); flash = cfg.repeat == 0 ? tx(TX_REP_OFF) : cfg.repeat == 1 ? tx(TX_REP_ALL) : tx(TX_REP_ONE); flashUntil = now() + 1.2; break;
     case H_PREV: uiStep(-1); break;
     case H_PLAY: uiToggle(); break;
     case H_NEXT: uiStep(1); break;
@@ -1135,8 +1200,11 @@ static void click() {
     case H_SORT: if (cfg.sort == h.arg) cfg.desc = !cfg.desc; else { cfg.sort = h.arg; cfg.desc = h.arg != 0; } resort(); scroll = scrollTo = 0; saveCfg(); break; // datoer: nyeste først
     case H_GEAR: setDrawer(!dopen); break;
     case H_SEEK: if (rs ? rem.canSeek && rem.len > 0 : stream && length_ > 0) { drag = 1; SetCapture(hwnd); dragMove(); } break;
-    case H_TAB0: tab = 0; break;
-    case H_TAB1: tab = 1; langOpen = false; break;
+    case H_TAB:
+        langOpen = false; setOpen = h.arg == TAB_SET; if (setOpen) break;
+        tabs[rs] = h.arg; buildSpotify(); showCurrent(); if (rs && h.arg == TAB_LIST) askLists(); break;
+    case H_ADD: if (h.arg < (int)tracks.size()) { oQueue.push_back(tracks[h.arg].path); buildSpotify(); flash = tx(TX_Q_ADDED); flashUntil = now() + 1.5; } break;
+    case H_DEL: if (h.arg < (int)oQueue.size()) { oQueue.erase(oQueue.begin() + h.arg); buildSpotify(); scrollTo = std::clamp(scrollTo, 0.f, maxScroll()); scroll = std::clamp(scroll, 0.f, maxScroll()); } break;
     case H_SEARCH: SetForegroundWindow(hwnd); SetFocus(hwnd); break;
     case H_ROW: playTrack(h.arg); break;
     case H_VSLIDE: drag = 3; SetCapture(hwnd); dragMove(); break;
@@ -1148,11 +1216,11 @@ static void click() {
 static void key(WPARAM k) {
     if (!dopen) return;
     if (k == VK_ESCAPE) { if (!query.empty()) { query.clear(); sel = -1; filter(); showCurrent(); } else setDrawer(false); return; }
-    if (tab == 0 && rs) {
+    if (curTab() != TAB_SET && !ownList()) {
         float d = k == VK_DOWN ? ROW : k == VK_UP ? -ROW : k == VK_NEXT ? viewH() - ROW : k == VK_PRIOR ? ROW - viewH() : 0;
         if (d) { scrollTo = std::clamp(scrollTo + d, 0.f, maxScroll()); dirty = true; } return;
     }
-    if (tab != 0 || view.empty()) return;
+    if (curTab() == TAB_SET || view.empty()) return;
     int n = (int)view.size(), page = (int)(viewH() / ROW);
     if (k == VK_DOWN || k == VK_UP || k == VK_NEXT || k == VK_PRIOR) {
         if (sel < 0) sel = (int)(scrollTo / ROW) + (k == VK_DOWN ? 0 : 1) - (k == VK_DOWN ? 0 : 1);
@@ -1167,6 +1235,7 @@ static void onScan(vector<Track>* v) {
     wstring keep = cur >= 0 ? tracks[cur].path : cfg.last; bool first = !scanned; scanned = true;
     wstring curPath = cur >= 0 ? tracks[cur].path : L"";
     Track extra; bool ext = cur >= 0 && tracks[cur].ext; if (ext) extra = tracks[cur];
+    wstring anchor = fromQ && opos >= 0 && opos < (int)order.size() ? tracks[order[opos]].path : L"";
     tracks.swap(*v); delete v; cur = -1; sel = -1; order.clear();
     if (ext && std::none_of(tracks.begin(), tracks.end(), [&](const Track& t) { return t.path == extra.path; })) tracks.push_back(extra);
     resort();
@@ -1179,7 +1248,8 @@ static void onScan(vector<Track>* v) {
         else if (first && f >= 0) load(f, false, cfg.pos);
         else if (!tracks.empty()) load(cfg.shuffle ? (int)(rng() % tracks.size()) : 0, false);
     }
-    buildOrder(); filter(); if (dopen) showCurrent(); dirty = true;
+    if (auto it = pathIx.find(anchor); fromQ && it != pathIx.end()) anchorT = it->second; else fromQ = false;
+    buildOrder(); filter(); buildSpotify(); if (dopen) showCurrent(); dirty = true;
     if (!pending.empty()) { wstring p; p.swap(pending); openFile(p); }
 }
 static void onQueue(QueueMsg* m) {
@@ -1203,7 +1273,7 @@ static void onQueue(QueueMsg* m) {
     }
     if (rem.playing) sCur.played = !sCur.uri.empty();
     sNext = std::move(m->next); sContext = m->context; delete m; buildSpotify();
-    if (rs) { if (atNow) showCurrent(); else { scrollTo = std::clamp(scrollTo, 0.f, maxScroll()); scroll = std::clamp(scroll, 0.f, maxScroll()); } dirty = true; }
+    if (rs) { if (atNow && curTab() == TAB_QUEUE) showCurrent(); else { scrollTo = std::clamp(scrollTo, 0.f, maxScroll()); scroll = std::clamp(scroll, 0.f, maxScroll()); } dirty = true; }
 }
 static void onRemote(Remote* r) {
     if (!r->present) r->svc = rem.svc;
@@ -1226,7 +1296,7 @@ static void onRemote(Remote* r) {
         else if (now() - shufAt > 1.5) { shufAt = 0; flash = rem.shuffle ? tx(TX_SHUF_LOCKED) : tx(TX_SHUF_DENIED); flashUntil = now() + 3.5; dirty = true; }
     }
     if (!cfg.spotify) noRemote(); else if (news) askQueue(true);
-    if (swap) { buildSpotify(); remVol = -1; volAsked = -9; if (dopen) showCurrent(); }
+    if (swap) { buildSpotify(); remVol = -1; volAsked = -9; if (dopen && rs) { showCurrent(); if (curTab() == TAB_LIST) askLists(); } }
     if (!rem.present && (sState || !srows.empty())) { if (sCur.played) sPlayed.push_back(sCur); sCur = {}; sNext.clear(); sState = 0; buildSpotify(); }
     if (rem.playing && (!was || swap) && !(playing && now() < ownUntil)) { if (playing) setPlaying(false); setSource(true); } // Spotify startet: vis den
     else if (!rem.present) setSource(false);
@@ -1258,7 +1328,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CAPTURECHANGED: drag = 0; dirty = true; return 0;
     case WM_MOUSEWHEEL: {
         POINT p{ GET_X_LPARAM(l), GET_Y_LPARAM(l) }; ScreenToClient(h, &p); float d = GET_WHEEL_DELTA_WPARAM(w) / 120.f;
-        if (dopen && p.y / scale_ < LH) { if (tab == 0) { scrollTo = std::clamp(scrollTo - d * ROW * 3, 0.f, maxScroll()); dirty = true; } }
+        if (dopen && p.y / scale_ < LH) { if (curTab() != TAB_SET) { scrollTo = std::clamp(scrollTo - d * ROW * 3, 0.f, maxScroll()); dirty = true; } }
         else if (hotHit.id == H_VSLIDE && (!rs || remVol >= 0)) setVol((rs ? remVol : cfg.volume) + (d > 0 ? 1 : -1)); // over slideren: ett hakk = 1 %
         else if (rs && rem.svc) sendRemote(R_VOLUME, d * 4);
         else if (rs) { if (remVol < 0) volAsked = -9; else { setVol(remVol + (int)std::lround(d * 4)); flash = tx(TX_SVC_VOL, svcName(), std::to_wstring(remVol)); flashUntil = now() + 1.2; } }
@@ -1267,10 +1337,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_KEYDOWN: key(w); return 0;
     case WM_CHAR:
-        if (!dopen || tab != 0) return 0;
-        if (w == 8) { if (rs) return 0; if (!query.empty()) query.pop_back(); }
-        else if (w == L' ' && (rs || query.empty())) { uiToggle(); return 0; }
-        else if (rs) return 0; // søket gjelder egen musikk
+        if (!dopen || curTab() == TAB_SET) return 0;
+        if (w == 8) { if (!ownList()) return 0; if (!query.empty()) query.pop_back(); }
+        else if (w == L' ' && (!ownList() || query.empty())) { uiToggle(); return 0; }
+        else if (!ownList()) return 0; // søket gjelder listen med egen musikk
         else if (w >= 32 && w != 127) query += (wchar_t)w; else return 0;
         sel = query.empty() ? -1 : 0; scroll = scrollTo = 0; filter(); if (query.empty()) showCurrent(); return 0;
     case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && dopen && !dialog) { dopen = false; prevFg = nullptr; leftAt = now(); dirty = true; } return 0;
@@ -1299,7 +1369,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_REMOTE: onRemote((Remote*)l); return 0;
     case WM_QUEUE: onQueue((QueueMsg*)l); return 0;
-    case WM_JUMPED: askQueue(true); flash = w ? wstring() : wstring(tx(rem.svc ? TX_TIDAL_OPEN : TX_JUMP_FAIL)); flashUntil = now() + (w ? 0 : 2.5); if (w) scrollTo = std::clamp(sNowY, 0.f, maxScroll()); dirty = true; return 0;
+    case WM_LISTS: {
+        auto* m = (ListMsg*)l; if (m->ok) { sLists[m->svc] = std::move(m->rows); lState[m->svc] = 1; } else if (lState[m->svc] != 1) lState[m->svc] = 2;
+        delete m; buildSpotify(); if (rs && curTab() == TAB_LIST) { scrollTo = std::clamp(scrollTo, 0.f, maxScroll()); scroll = std::clamp(scroll, 0.f, maxScroll()); } dirty = true; return 0;
+    }
+    case WM_JUMPED: askQueue(true); flash = w ? wstring() : wstring(tx(l && !rem.svc ? TX_L_FAIL : rem.svc ? TX_TIDAL_OPEN : TX_JUMP_FAIL)); flashUntil = now() + (w ? 0 : 2.5); if (w && rs && curTab() == TAB_QUEUE) scrollTo = std::clamp(sNowY, 0.f, maxScroll()); dirty = true; return 0;
     case WM_REMVOL: if (drag != 3 && !(l && now() - volSet < 2 && (int)w >= 0) && ((int)w < 0 || remVol < 0 || std::abs((int)w - remVol) > (l ? 1 : 0))) remVol = (int)w; dirty = true; if (l) return 0; flash = (int)w < 0 ? tx(TX_NO_SOUND, svcName()) : tx(TX_SVC_VOL, svcName(), std::to_wstring((int)w)); flashUntil = now() + 1.2; dirty = true; return 0;
     case WM_DPICHANGED: case WM_DISPLAYCHANGE: layout(); return 0;
     case WM_SETTINGCHANGE: if (w == SPI_SETWORKAREA) layout(); return 0;

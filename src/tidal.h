@@ -3,8 +3,8 @@
 #pragma once
 #include <uiautomation.h>
 
-struct TidalState { bool ok = false, pressed = false; int shuffle = -1, repeat = -1; vector<QItem> rows; };
-enum { T_READ, T_SHUFFLE, T_REPEAT, T_PLAY };
+struct TidalState { bool ok = false, pressed = false; int shuffle = -1, repeat = -1; vector<QItem> rows, lists; };
+enum { T_READ, T_SHUFFLE, T_REPEAT, T_PLAY, T_LISTS, T_LIST }; // T_LISTS leser spillelistene i sidefeltet, T_LIST starter en av dem (name = adressen)
 struct TidalCmd { int id = T_READ; wstring name, artist; };
 
 static HWND tidalWindow() {
@@ -26,15 +26,30 @@ static bool pressEl(IUIAutomationElement* e) {
 static TidalState tidalPass(IUIAutomation* ui, HWND h, const TidalCmd& cmd) {
     TidalState r; IUIAutomationElement* root = nullptr; IUIAutomationCacheRequest* cr = nullptr; IUIAutomationCondition* any = nullptr; IUIAutomationElementArray *all = nullptr, *sub = nullptr;
     if (SUCCEEDED(ui->ElementFromHandle(h, &root)) && root && SUCCEEDED(ui->CreateCacheRequest(&cr)) && SUCCEEDED(ui->CreateTrueCondition(&any))) {
-        for (int p : { UIA_ClassNamePropertyId, UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_ToggleToggleStatePropertyId }) cr->AddProperty(p);
+        for (int p : { UIA_ClassNamePropertyId, UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_ToggleToggleStatePropertyId, UIA_ValueValuePropertyId }) cr->AddProperty(p);
         auto cls = [](IUIAutomationElement* e) { BSTR b = nullptr; e->get_CachedClassName(&b); return bstr(b); };
         auto name = [](IUIAutomationElement* e) { BSTR b = nullptr; e->get_CachedName(&b); return bstr(b); };
+        IUIAutomationCacheRequest* raw = nullptr; IUIAutomationCondition* rawAll = nullptr; bool lists = cmd.id == T_LISTS || cmd.id == T_LIST; // navn og antall ligger som ren tekst, som bare finnes i råvisningen
+        if (lists && SUCCEEDED(cr->Clone(&raw)) && SUCCEEDED(ui->get_RawViewCondition(&rawAll))) raw->put_TreeFilter(rawAll);
+        auto href = [](IUIAutomationElement* e) { VARIANT v; VariantInit(&v); wstring s; if (SUCCEEDED(e->GetCachedPropertyValue(UIA_ValueValuePropertyId, &v)) && v.vt == VT_BSTR && v.bstrVal) s = v.bstrVal; VariantClear(&v); return s; };
+        auto readList = [&](IUIAutomationElement* e) {
+            QItem q; q.uri = href(e); if (q.uri.find(L"/playlist/") == wstring::npos && q.uri.find(L"/mix/") == wstring::npos) return;
+            IUIAutomationElementArray* in = nullptr; int m = 0; if (SUCCEEDED(e->FindAllBuildCache(TreeScope_Descendants, any, raw ? raw : cr, &in)) && in) in->get_Length(&m);
+            for (int j = 0; j < m; j++) {
+                IUIAutomationElement* x = nullptr; if (FAILED(in->GetElement(j, &x)) || !x) continue; CONTROLTYPEID ct = 0; x->get_CachedControlType(&ct);
+                if (ct == UIA_TextControlTypeId) { if (q.name.empty()) q.name = name(x); else if (q.artist.empty()) q.artist = name(x); }
+                else if (ct == UIA_ButtonControlTypeId && cmd.id == T_LIST && !r.pressed && q.uri == cmd.name && cls(x).find(L"_playButton") != wstring::npos) r.pressed = pressEl(x);
+                x->Release();
+            }
+            release(in); if (!q.name.empty()) r.lists.push_back(q);
+        };
         auto on = [](IUIAutomationElement* e) { VARIANT v; VariantInit(&v); bool x = SUCCEEDED(e->GetCachedPropertyValue(UIA_ToggleToggleStatePropertyId, &v)) && v.vt == VT_I4 && v.lVal != ToggleState_Off; VariantClear(&v); return x; };
         int n = 0; if (SUCCEEDED(root->FindAllBuildCache(TreeScope_Descendants, any, cr, &all)) && all) all->get_Length(&n);
         for (int i = 0; i < n; i++) {
             IUIAutomationElement* e = nullptr; if (FAILED(all->GetElement(i, &e)) || !e) continue; wstring c = cls(e);
             if (c.find(L"_shuffleButton") != wstring::npos) { r.ok = true; r.shuffle = on(e); if (cmd.id == T_SHUFFLE) r.pressed = pressEl(e); }
             else if (c.find(L"_repeatButton") != wstring::npos) { r.repeat = !on(e) ? 0 : lower(name(e)).find(L"one") != wstring::npos ? 2 : 1; if (cmd.id == T_REPEAT) r.pressed = pressEl(e); }
+            else if (lists && c.find(L"_contentItem_") != wstring::npos) readList(e);
             else if (!sub && c.find(L"_playQueueItems") != wstring::npos) e->FindAllBuildCache(TreeScope_Descendants, any, cr, &sub);
             e->Release();
         }
@@ -49,7 +64,7 @@ static TidalState tidalPass(IUIAutomation* ui, HWND h, const TidalCmd& cmd) {
         }
         if (cmd.id == T_PLAY) for (size_t i = 0; i < r.rows.size() && !r.pressed; i++) if (plays[i] && r.rows[i].name == cmd.name && r.rows[i].artist == cmd.artist) r.pressed = pressEl(plays[i]);
         for (auto* p : plays) if (p) p->Release();
-        release(play);
+        release(play); release(rawAll); release(raw);
     }
     release(sub); release(all); release(any); release(cr); release(root); return r;
 }

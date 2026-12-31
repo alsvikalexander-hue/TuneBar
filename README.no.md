@@ -11,8 +11,10 @@ Minimal musikkspiller for Windows. Start `app\TuneBar.exe`. I ro er den en tynn 
 - Åpne en låt med TuneBar fra Utforsker, så spilles den med en gang.
 - Pilene nede til høyre bytter mellom egen musikk, Spotify og TIDAL (de som er åpne). Den du bytter til, begynner å spille, og de andre settes på pause.
 - TIDAL: køen vises når «Play queue» er åpen i TIDAL-vinduet. Shuffle, gjenta og klikk i køen krever at TIDAL-vinduet finnes (ikke bare i systemstatusfeltet).
-- Når Spotify vises, åpner tannhjulet køen: spilt i denne økten (siden TuneBar ble startet), spilles nå, og neste låter. Trykk på en låt for å hoppe til den; resten av køen beholdes. Listen leses fra `spotify_cli.exe`, som følger med Spotify fra spotify.com, og små cover hentes fra Spotifys bildeserver.
-- Volum: slideren står på høykant til venstre. For Spotify endrer den volumet inne i Spotify, og den følger etter når du endrer det der. For TIDAL endrer den nivået i volummikseren i Windows. Musehjulet over slideren endrer 1 % om gangen. Dra helt ned for å dempe.
+- Når Spotify vises, viser fanen Kø: spilt i denne økten (siden TuneBar ble startet), spilles nå, og neste låter. Trykk på en låt for å hoppe til den; resten av køen beholdes. Listen leses fra `spotify_cli.exe`, som følger med Spotify fra spotify.com, og små cover hentes fra Spotifys bildeserver.
+- Volum: slideren står på høykant til venstre. 50 % gir halvparten av lydnivået for alle tre kildene. For Spotify endrer den volumet inne i Spotify, og den følger etter når du endrer det der. Spotifys egen slider bruker en annen kurve, så 50 % her er ca. 71 % der. For TIDAL endrer den nivået i volummikseren i Windows. Musehjulet over slideren endrer 1 % om gangen. Dra helt ned for å dempe.
+- Kø for egen musikk: hold musen over en låt i spillelisten og trykk + for å legge den i kø. Låter i kø spilles før resten av mappen. Trykk × i fanen Kø for å ta en ut. Køen huskes ikke når TuneBar avsluttes.
+- Spillelister for Spotify og TIDAL: åpne fanen Spillelister og trykk på en for å starte den. For TIDAL leses de fra sidefeltet i TIDAL-vinduet; spillelister inne i mapper vises ikke.
 - Shuffle i Spotify kan bare slås av der Spotify selv tillater det. TuneBar sier fra hvis Spotify nekter.
 - Formater: WebM, MKA, MP3, FLAC, OGG, Opus, M4A/AAC, WAV, AIFF og WMA.
 - Språk (Innstillinger → Språk): engelsk er standard, og det finnes 11 andre, blant dem norsk. Alle tekstene ligger i `src/lang.h`.

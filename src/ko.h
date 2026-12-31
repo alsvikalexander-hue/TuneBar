@@ -6,12 +6,15 @@
 
 struct QItem { wstring uri, uid, name, artist, provider; bool played = false; int raw = -1; };
 struct QueueMsg { bool ok = false, missing = false; QItem cur; vector<QItem> next; wstring context; int svc = 0, shuffle = -1, repeat = -1; };
+struct ListMsg { int svc = 0; bool ok = false; vector<QItem> rows; }; // spillelistene til Spotify eller TIDAL
 #include "tidal.h"
 static std::atomic<int> qsvc{ 0 }; static std::deque<TidalCmd> tcmds;
-static std::mutex qmx; static std::condition_variable qcv; static bool qquit = false; static int qask = 0; static vector<wstring> qneed;
+static std::mutex qmx; static std::condition_variable qcv; static bool qquit = false, plask = false; static int qask = 0; static vector<wstring> qneed;
 static void askQueue(bool twice) { { std::lock_guard<std::mutex> l(qmx); qask = std::max(qask, twice ? 2 : 1); } qcv.notify_one(); }
 
 static void tidalCmd(TidalCmd c) { { std::lock_guard<std::mutex> l(qmx); tcmds.push_back(std::move(c)); } qcv.notify_one(); }
+
+static void askSpotifyLists() { { std::lock_guard<std::mutex> l(qmx); plask = true; } qcv.notify_one(); }
 
 static wstring cliPath() {
 #if defined(TUNEBAR_TEST) && !defined(TUNEBAR_EKTE_SPOTIFY)
@@ -106,21 +109,28 @@ static bool jumpTo(const QItem& t) { // uten uid = tidligere spilt, må legges i
 }
 static DWORD WINAPI jumpThread(void* p) { auto* q = (QItem*)p; bool ok = jumpTo(*q); if (!ok || q->raw < 0) PostMessage(hwnd, WM_JUMPED, ok, 0); delete q; return 0; } // egen tråd, så coverhenting ikke forsinker
 
+static DWORD WINAPI listThread(void* p) { auto* q = (QItem*)p; std::string s; bool ok = safeUri(q->uri) && runCli(L"play " + q->uri, s); PostMessage(hwnd, WM_JUMPED, ok, 1); delete q; return 0; }
+
 // Spotifys eget volum (samme som slideren inne i Spotify). Hvert kall tar ca. 0,2 s, så bare den siste stillingen sendes.
+// Spotify har en egen kurve: 50 % på slideren der gir ca. 25 % lyd (målt). TuneBar regner om, så 50 % her gir 50 % lyd, likt for alle kildene.
 static std::mutex vmx; static std::condition_variable vcv; static int vWant = -1; static bool vRead = false;
 static void spotifyVolume(int v) { { std::lock_guard<std::mutex> l(vmx); if (v >= 0) vWant = v; else vRead = true; } vcv.notify_one(); } // -1 = les
 static DWORD WINAPI volumeWorker(void*) {
-    bool mixer = false;
+    bool mixer = false; int sentV = -1, sentS = 0; // siste stilling vi satte: i TuneBar og i Spotify
     for (;;) {
         int v; { std::unique_lock<std::mutex> l(vmx); vcv.wait(l, [] { return vWant >= 0 || vRead; }); v = vWant; vWant = -1; vRead = false; }
         std::string s; wchar_t b[32];
         if (v >= 0) {
             if (!mixer) { mixer = true; sendRemote(R_MIXFULL); } // eldre utgaver senket Spotify i Windows-mikseren
-            swprintf(b, 32, L"volume %d.%02d", v / 100, v % 100); if (!runCli(b, s)) PostMessage(hwnd, WM_REMVOL, (WPARAM)-1, 1);
+            int k = (int)std::lround(std::sqrt(v / 100.) * 1000); sentV = v; sentS = (int)std::lround(k / 10.); swprintf(b, 32, L"volume %d.%03d", k / 1000, k % 1000); if (!runCli(b, s)) PostMessage(hwnd, WM_REMVOL, (WPARAM)-1, 1);
         } else if (runCli(L"devices list", s)) {
             size_t a = s.find("\"is_active\":true"), n = a == std::string::npos ? a : s.rfind("\"volume\":", a);
             { std::lock_guard<std::mutex> l(vmx); if (vWant >= 0) continue; } // brukeren drar allerede videre
-            if (n != std::string::npos) PostMessage(hwnd, WM_REMVOL, (WPARAM)std::clamp(atoi(s.c_str() + n + 9), 0, 100), 1);
+            if (n != std::string::npos) {
+                int x = std::clamp(atoi(s.c_str() + n + 9), 0, 100), y = (int)std::lround(x * x / 100.); if (x && !y) y = 1;
+                if (sentV >= 0 && std::abs(x - sentS) <= 1) y = sentV; else sentV = -1; // Spotify runder av, så vår egen stilling beholdes til noen endrer den der
+                PostMessage(hwnd, WM_REMVOL, (WPARAM)y, 1);
+            }
         } else PostMessage(hwnd, WM_REMVOL, (WPARAM)-1, 1);
     }
 }
@@ -129,18 +139,19 @@ static DWORD WINAPI queueWorker(void*) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::unordered_map<wstring, wstring> urls; wstring context; double again = 0;
     for (;;) {
-        int ask; vector<wstring> need; std::deque<TidalCmd> tc;
+        int ask; bool pl; vector<wstring> need; std::deque<TidalCmd> tc;
         {
-            std::unique_lock<std::mutex> l(qmx); auto ready = [] { return qquit || qask || !tcmds.empty() || !qneed.empty(); };
+            std::unique_lock<std::mutex> l(qmx); auto ready = [] { return qquit || qask || plask || !tcmds.empty() || !qneed.empty(); };
             if (again > 0) qcv.wait_for(l, std::chrono::milliseconds((int)std::max(0., (again - now()) * 1000)), ready); else qcv.wait(l, ready);
             if (qquit) break;
-            tc.swap(tcmds); ask = qask; qask = 0; if (!ask) need.swap(qneed);
+            tc.swap(tcmds); ask = qask; qask = 0; pl = plask; plask = false; if (!ask) need.swap(qneed);
         }
         bool due = again > 0 && now() >= again;
         if (qsvc == 1) {
             again = ask == 2 ? now() + 1.5 : due ? 0 : again; if (tc.empty() && (ask || due)) tc.push_back({});
             for (auto& c : tc) {
-                TidalState s = tidalRun(c); if (c.id == T_PLAY || (c.id != T_READ && !s.pressed)) PostMessage(hwnd, WM_JUMPED, s.pressed, 0);
+                TidalState s = tidalRun(c); if (c.id == T_PLAY || c.id == T_LIST || (c.id != T_READ && c.id != T_LISTS && !s.pressed)) PostMessage(hwnd, WM_JUMPED, s.pressed, c.id == T_LIST);
+                if (c.id == T_LISTS) { auto* p = new ListMsg; p->svc = 1; p->ok = !s.lists.empty(); p->rows = std::move(s.lists); if (!PostMessage(hwnd, WM_LISTS, 0, (LPARAM)p)) delete p; }
                 auto* m = new QueueMsg; m->svc = 1; m->ok = true; m->shuffle = s.shuffle; m->repeat = s.repeat; m->next = std::move(s.rows); if (!PostMessage(hwnd, WM_QUEUE, 0, (LPARAM)m)) delete m;
             }
             continue;
@@ -153,6 +164,15 @@ static DWORD WINAPI queueWorker(void*) {
             if (!m->missing && (ask == 2 || due || context.empty()) && runCli(L"now-playing", a)) { context.clear(); walkJson(a, [&](auto&, auto& k, auto& v) { if (k == "context_description") context = v; }); }
             if (!m->missing && readQueue(m->cur, m->next)) { m->ok = true; m->context = context; std::erase_if(m->next, [](const QItem& q) { return !isSong(q.uri); }); }
             if (!PostMessage(hwnd, WM_QUEUE, 0, (LPARAM)m)) delete m;
+        }
+        if (pl) {
+            auto* p = new ListMsg; std::string s; QItem q; wstring type; p->ok = runCli(L"folder list", s);
+            if (p->ok) walkJson(s, [&](auto& in, auto& k, auto& v) {
+                if (in != "items") return;
+                if (k == "uri") q.uri = v; else if (k == "name") q.name = v; else if (k == "type") type = v;
+                else if (k == "}") { if (type == L"playlist" && !q.name.empty() && safeUri(q.uri)) p->rows.push_back(q); q = {}; type.clear(); }
+            });
+            if (!PostMessage(hwnd, WM_LISTS, 0, (LPARAM)p)) delete p;
         }
         wstring args; for (auto& u : need) if (!urls.count(u)) {
             urls[u] = L""; if (safeUri(u)) args += L" " + u;
@@ -168,7 +188,7 @@ static DWORD WINAPI queueWorker(void*) {
         for (auto& u : need) {
             { std::lock_guard<std::mutex> l(qmx); if (qquit || qask) break; } // køen er viktigere enn bildene
             auto* t = new ThumbMsg{ hashKey(u, 1), {} }; auto it = urls.find(u); IStream* st = nullptr;
-            if (it != urls.end() && !it->second.compare(0, 19, L"https://i.scdn.co/i") && SUCCEEDED(URLOpenBlockingStreamW(nullptr, it->second.c_str(), &st, 0, nullptr)) && st) t->img = square(decodeImage(st), TH);
+            if (it != urls.end() && (!it->second.compare(0, 19, L"https://i.scdn.co/i") || !it->second.compare(0, 24, L"https://mosaic.scdn.co/3")) && SUCCEEDED(URLOpenBlockingStreamW(nullptr, it->second.c_str(), &st, 0, nullptr)) && st) t->img = square(decodeImage(st), TH);
             release(st); if (!PostMessage(hwnd, WM_THUMB, 0, (LPARAM)t)) delete t;
         }
     }
